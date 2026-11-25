@@ -2,20 +2,21 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
-  DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, followupAt, freshChemistryChecklist, validateDraft,
-  type Task, type TaskDraft,
+  DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, createMathEditPatch, followupAt,
+  freshChemistryChecklist, freshMathChecklist, validateDraft, type MathEditPatch, type Task, type TaskDraft,
 } from './taskEngine';
 import { Button, colors } from './ui';
 
 type Props = {
   task?: Task;
   onSave: (draft: TaskDraft) => Promise<void>;
+  onSaveMathEdit: (patch: MathEditPatch) => Promise<void>;
   onCancel: () => void;
   busy: boolean;
 };
 
 type Picker = 'date' | 'time';
-type FormError = { field: 'title' | 'time' | 'save'; message: string };
+type FormError = { field: 'title' | 'time' | 'save'; message: string } | { field: 'step'; id: string; message: string };
 
 function newDraft(): TaskDraft {
   const initial = new Date(Date.now() + 60 * 60 * 1000);
@@ -51,11 +52,14 @@ function Setting({ label, description, value, onChange, disabled }: {
   );
 }
 
-export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
-  const [draft, setDraft] = useState<TaskDraft>(() => task ? {
+export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Props) {
+  // App keys the editor by task ID. Refreshes must not move the starting point of an edit.
+  const [opening] = useState<TaskDraft | undefined>(() => task && {
     title: task.title, reminderAt: task.reminderAt, important: task.important, followUp: task.followUp,
-    firstStep: task.firstStep, shortTest: task.shortTest, checklist: task.checklist,
-  } : newDraft());
+    firstStep: task.firstStep, shortTest: task.shortTest, checklistTemplate: task.checklistTemplate,
+    checklist: task.checklist?.map(step => ({ ...step })),
+  });
+  const [draft, setDraft] = useState<TaskDraft>(() => opening ?? newDraft());
   const [startsOnSave, setStartsOnSave] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [error, setError] = useState<FormError | null>(null);
@@ -63,6 +67,8 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
   const savingRef = useRef(false);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const titleInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const stepInputs = useRef(new Map<string, ComponentRef<typeof TextInput>>());
+  const stepOffsets = useRef(new Map<string, number>());
   const timeFieldY = useRef(0);
   const locked = busy || saving;
   const relative = draft.shortTest && startsOnSave;
@@ -75,24 +81,35 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
     setDraft(previous => ({ ...previous, [key]: value }));
   }
 
-  function chooseChemistry() {
-    if (task || draft.checklist?.length || locked) return;
+  function chooseTemplate(subject: 'Chemistry' | 'Math') {
+    if (opening || draft.checklist?.length || locked) return;
+    const title = `Study for ${subject.toLowerCase()}`;
     const apply = () => {
       setError(null);
       setDraft(previous => ({
-        ...previous, title: 'Study for chemistry', firstStep: '', checklist: freshChemistryChecklist(),
+        ...previous, title, firstStep: '',
+        checklist: subject === 'Math' ? freshMathChecklist() : freshChemistryChecklist(),
+        checklistTemplate: subject === 'Math' ? 'math' : undefined,
       }));
       Keyboard.dismiss();
     };
-    if ((draft.title.trim() && draft.title.trim() !== 'Study for chemistry') || draft.firstStep.trim()) {
+    if ((draft.title.trim() && draft.title.trim() !== title) || draft.firstStep.trim()) {
       Alert.alert(
-        'Use Chemistry checklist?',
-        'Replace the task name and first step with the chemistry template? Your reminder settings will be kept.',
+        `Use ${subject} checklist?`,
+        `Replace the task name and first step with the ${subject.toLowerCase()} template? Your reminder settings will be kept.`,
         [{ text: 'Keep my draft', style: 'cancel' }, { text: 'Use checklist', onPress: apply }],
       );
     } else {
       apply();
     }
+  }
+
+  function changeStep(id: string, text: string) {
+    setError(null);
+    setDraft(previous => ({
+      ...previous,
+      checklist: previous.checklist?.map(step => step.id === id ? { ...step, text } : step),
+    }));
   }
 
   function openPicker(mode: Picker) {
@@ -118,7 +135,20 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
       ...draft, title: draft.title.trim(), firstStep: draft.firstStep.trim(),
       reminderAt: relative ? Math.ceil((now + TEST_INITIAL_MS) / 1000) * 1000 : draft.reminderAt,
     };
-    const problem = validateDraft(result, task, now);
+    if (result.checklistTemplate === 'math' && result.title && result.checklist) {
+      const blank = result.checklist.findIndex(step => !step.text.trim());
+      if (blank !== -1) {
+        const id = result.checklist[blank].id;
+        const message = `Enter text for step ${blank + 1}.`;
+        setError({ field: 'step', id, message });
+        const y = stepOffsets.current.get(id);
+        if (y !== undefined) scroll.current?.scrollTo({ y });
+        stepInputs.current.get(id)?.focus();
+        AccessibilityInfo.announceForAccessibility(message);
+        return;
+      }
+    }
+    const problem = validateDraft(result, opening?.checklistTemplate === 'math' ? opening : task, now);
     if (problem) {
       const field = result.title ? 'time' : 'title';
       setError({ field, message: problem });
@@ -137,7 +167,11 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
     setError(null);
     Keyboard.dismiss();
     try {
-      await onSave(result);
+      if (opening?.checklistTemplate === 'math') {
+        await onSaveMathEdit(createMathEditPatch(opening, result));
+      } else {
+        await onSave(result);
+      }
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'Couldn’t save the task. Please try again.';
       setError({ field: 'save', message });
@@ -154,9 +188,14 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
       automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
       <View style={styles.header}>
         <View style={styles.cancel}><Button title="Cancel" variant="link" disabled={locked} onPress={onCancel} /></View>
-        <Text accessibilityRole="header" style={styles.heading}>{task ? 'Edit task' : 'Add task'}</Text>
+        <Text accessibilityRole="header" style={styles.heading}>{opening ? 'Edit task' : 'Add task'}</Text>
       </View>
-      {!task && !draft.checklist?.length && <Button title="Use Chemistry checklist" variant="secondary" disabled={locked} onPress={chooseChemistry} />}
+      {!opening && !draft.checklist?.length && (
+        <View style={styles.field}>
+          <Button title="Use Chemistry checklist" variant="secondary" disabled={locked} onPress={() => chooseTemplate('Chemistry')} />
+          <Button title="Use Math checklist" variant="secondary" disabled={locked} onPress={() => chooseTemplate('Math')} />
+        </View>
+      )}
       <View style={styles.field}>
         <Text style={styles.label}>Task name</Text>
         <TextInput ref={titleInput} accessibilityLabel="Task name" autoCapitalize="sentences" editable={!locked}
@@ -208,7 +247,28 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
             : `Follow-up · ${dateLabel(next)} · ${timeLabel(next, draft.shortTest)}`}</Text>
         )}
       </View>
-      {draft.checklist?.length ? (
+      {draft.checklistTemplate === 'math' ? (
+        <>
+          <Text accessibilityRole="header" style={styles.label}>Math checklist</Text>
+          {draft.checklist?.map((step, index) => (
+            <View key={step.id} style={styles.field}
+              onLayout={event => { stepOffsets.current.set(step.id, event.nativeEvent.layout.y); }}>
+              <Text style={styles.label}>Step {index + 1}{step.checked ? ' · Checked' : ''}</Text>
+              <TextInput accessibilityLabel={`Math step ${index + 1}`}
+                accessibilityHint={step.checked ? 'This step is checked.' : undefined}
+                ref={input => {
+                  if (input) stepInputs.current.set(step.id, input);
+                  else stepInputs.current.delete(step.id);
+                }}
+                multiline submitBehavior="blurAndSubmit" returnKeyType="done" editable={!locked}
+                style={styles.input} selectionColor={colors.accent} value={step.text}
+                onChangeText={text => changeStep(step.id, text)} />
+              {error?.field === 'step' && error.id === step.id &&
+                <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
+            </View>
+          ))}
+        </>
+      ) : draft.checklist?.length ? (
         <View style={styles.field}>
           <Text accessibilityRole="header" style={styles.label}>Chemistry checklist</Text>
           {draft.checklist.map((step, index) => (
@@ -229,13 +289,13 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
             setStartsOnSave(value);
             change('shortTest', value);
           }} />
-        {draft.shortTest && task && (
+        {draft.shortTest && opening && (
           <Button title={relative ? 'Choose a date and time' : 'Restart test timing on Save'} variant="link" disabled={locked}
             onPress={() => { setStartsOnSave(!relative); setPicker(null); setError(null); }} />
         )}
       </View>
       {error?.field === 'save' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
-      <Button title={saving ? 'Saving…' : task ? 'Save changes' : 'Save reminder'} variant="primary" disabled={locked} onPress={() => void save()} />
+      <Button title={saving ? 'Saving…' : opening ? 'Save changes' : 'Save reminder'} variant="primary" disabled={locked} onPress={() => void save()} />
     </ScrollView>
   );
 }

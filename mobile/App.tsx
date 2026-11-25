@@ -8,7 +8,7 @@ import { DetailScreen, TodayScreen } from './TaskScreens';
 import { TaskQueueStatus } from './TaskQueueStatus';
 import { Button } from './ui';
 import { engine, readTaskTap, requestTaskPermission } from './taskNative';
-import type { Snapshot, TaskDraft } from './taskEngine';
+import type { MathEditPatch, Snapshot, TaskDraft } from './taskEngine';
 
 type Route = { name: 'today' | 'permission' | 'diagnostics' | 'queue' } | { name: 'detail'; id: string } | { name: 'edit'; id?: string };
 type Tap = NonNullable<ReturnType<typeof readTaskTap>>;
@@ -173,6 +173,26 @@ function Insisto() {
     });
   }
 
+  async function saveMathEdit(patch: MathEditPatch) {
+    const id = route.name === 'edit' ? route.id : undefined;
+    if (!id) throw new Error('Reopen this task to edit its steps.');
+    await action(async () => {
+      let next: Snapshot;
+      try {
+        next = await engine.editMath(id, patch);
+      } catch (error) {
+        // Keep the draft mounted. Cancel returns to the latest task and its observed alerts.
+        const latest = await engine.inspectTask(id).catch(() => null);
+        if (latest) showSnapshot(latest);
+        throw error;
+      }
+      showSnapshot(next);
+      setNotice(next.issues[id] || next.issues['*']
+        ? 'Changes saved. Open this task to check its reminders.' : 'Changes saved.');
+      setRoute(today);
+    });
+  }
+
   function done(id: string) {
     void action(async () => {
       const next = await engine.complete(id);
@@ -233,7 +253,7 @@ function Insisto() {
     </ScrollView>;
   } else if (route.name === 'edit') {
     const task = snapshot.tasks.find(item => item.id === route.id);
-    screen = <TaskEditor key={route.id ?? 'new'} task={task} busy={busy} onSave={save}
+    screen = <TaskEditor key={route.id ?? 'new'} task={task} busy={busy} onSave={save} onSaveMathEdit={saveMathEdit}
       onCancel={() => navigate(task ? { name: 'detail', id: task.id } : today)} />;
   } else {
     const task = route.name === 'detail' ? snapshot.tasks.find(item => item.id === route.id) : undefined;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { freshMathChecklist } from './mathChecklist.ts';
 import { decodeTasks, encodeTasks } from './taskStorageCodec.ts';
 
 const task = {
@@ -70,5 +71,52 @@ test('invalid checklist steps and ledgers never erase or silently coerce saved p
     { id: 'second', dueAt, state: 'delivered' },
   ]) {
     assert.throws(() => decodeTasks(encodeTasks([{ ...task, checklistFollowup }])));
+  }
+});
+
+test('an edited Math task reopens alongside another Math instance and unmarked version-1 tasks', () => {
+  const chemistry = {
+    ...task, firstStep: '', checklist: [
+      { id: 'notes', text: 'Review chapter 4 notes', checked: true },
+      { id: 'problems', text: 'Do five practice problems', checked: false },
+      { id: 'mistakes', text: 'Review your mistakes', checked: false },
+    ],
+    checklistFollowup: { id: 'native-followup', dueAt: task.reminderAt + 1800000, state: 'armed' },
+  };
+  const makeMath = id => ({
+    ...task, id, title: 'Study for math', firstStep: '', checklistTemplate: 'math',
+    checklist: freshMathChecklist(), requestIds: [id + '-initial', id + '-followup'],
+    checklistFollowup: { id: id + '-followup', dueAt: task.reminderAt + 1800000, state: 'armed' },
+  });
+  const edited = makeMath('math-a');
+  const untouched = makeMath('math-b');
+  edited.checklist[0].text = 'Solve two slope problems';
+  edited.checklist[0].checked = true;
+  edited.checklist[1].text = edited.checklist[0].text;
+  const ordinary = { ...task, id: 'ordinary', title: 'Study for math' };
+  const saved = [ordinary, chemistry, edited, untouched];
+  const raw = encodeTasks(saved);
+  assert.equal(JSON.parse(raw).version, 1);
+  const reopened = decodeTasks(raw);
+  assert.deepEqual(reopened, saved);
+  assert.ok(!Object.hasOwn(reopened[0], 'checklistTemplate'));
+  assert.ok(!Object.hasOwn(reopened[1], 'checklistTemplate'));
+  assert.notEqual(reopened[2].checklist[0].id, reopened[2].checklist[1].id);
+  assert.equal(reopened[3].checklist[0].text, 'Review class notes');
+  assert.equal(reopened[3].checklist[0].checked, false);
+});
+
+test('unknown markers and invalid fixed Math rows are rejected before task loading', () => {
+  const steps = freshMathChecklist();
+  const math = { ...task, id: 'math', checklistTemplate: 'math', checklist: steps };
+  for (const invalid of [
+    { ...math, checklistTemplate: null }, { ...math, checklistTemplate: 'unknown' },
+    { ...math, checklist: undefined }, { ...math, checklist: steps.slice(0, 2) },
+    { ...math, checklist: [steps[1], steps[0], steps[2]] },
+    { ...math, checklist: [steps[0], { ...steps[1], id: 'missing' }, steps[2]] },
+    { ...math, checklist: [steps[0], { ...steps[1], text: '  ' }, steps[2]] },
+    { ...math, checklist: [steps[0], { ...steps[1], checked: 'yes' }, steps[2]] },
+  ]) {
+    assert.throws(() => decodeTasks(encodeTasks([task, invalid])), /saved task record/i);
   }
 });

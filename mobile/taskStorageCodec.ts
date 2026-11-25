@@ -1,4 +1,5 @@
 import type { Task } from './taskEngine';
+import { hasMathStepIds } from './mathChecklist.ts';
 
 const VERSION = 1;
 
@@ -15,7 +16,9 @@ function hasText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isChecklist(value: unknown): boolean {
+function isChecklist(value: unknown, template: unknown): boolean {
+  if (template !== undefined && template !== 'math') return false;
+  if (value === undefined) return template === undefined;
   if (!Array.isArray(value)) return false;
   const ids = new Set<string>();
   for (const step of value) {
@@ -23,7 +26,7 @@ function isChecklist(value: unknown): boolean {
       || !hasText(step.text) || typeof step.checked !== 'boolean') return false;
     ids.add(step.id);
   }
-  return true;
+  return template !== 'math' || hasMathStepIds(value);
 }
 
 function isFollowupRecord(value: unknown): boolean {
@@ -41,7 +44,7 @@ function isTask(row: unknown): row is Task {
     && (row.completedAt === null || isTimestamp(row.completedAt))
     && typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 0
     && Array.isArray(row.requestIds) && row.requestIds.every(hasText)
-    && (row.checklist === undefined || isChecklist(row.checklist))
+    && isChecklist(row.checklist, row.checklistTemplate)
     && (row.checklistFollowup === undefined || isFollowupRecord(row.checklistFollowup));
 }
 

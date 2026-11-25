@@ -5,11 +5,14 @@ import { compileFunction } from 'node:vm';
 import ts from 'typescript';
 
 // Load the production Expo adapter without initializing native modules in Node.
-const source = readFileSync(new URL('./taskNative.ts', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-const loadAdapter = compileFunction(compiled, ['require', 'exports']);
+function compileAdapter(file) {
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  return compileFunction(compiled, ['require', 'exports']);
+}
+const loadAdapter = compileAdapter('./taskNative.ts');
 function adapterWithScheduledRequests(getAllScheduledNotificationsAsync) {
   const dependencies = {
     'expo-notifications': { DEFAULT_ACTION_IDENTIFIER: 'tap', getAllScheduledNotificationsAsync },
@@ -62,4 +65,49 @@ test('a normal tap on a revised follow-up routes to its owner and repeated respo
   assert.equal(readTaskTap({ ...tap, actionIdentifier: 'dismiss' }), null);
   const diagnostic = request('diagnostic-a', 'Local alert', { ...data, owner: 'insisto.milestone1.local-alerts.v1' });
   assert.equal(readTaskTap({ ...tap, notification: { ...tap.notification, request: diagnostic } }), null);
+});
+
+test('identically titled reminders with identical edited wording still open their own task', () => {
+  const { readTaskTap } = adapterWithScheduledRequests();
+  const tapFor = taskId => {
+    const notification = request('insisto-task-' + taskId + '-v1-followup', 'Next: Solve two slope problems', { ...data, taskId });
+    notification.content.title = 'Still on your list: Exam review';
+    return { actionIdentifier: 'tap', notification: { request: notification, date: data.dueAt } };
+  };
+  const math = readTaskTap(tapFor('math-a'));
+  const chemistry = readTaskTap(tapFor('chemistry-b'));
+  assert.equal(math.taskId, 'math-a');
+  assert.equal(chemistry.taskId, 'chemistry-b');
+  assert.notEqual(math.key, chemistry.key);
+});
+
+test('a copy-only replacement passes Expo the original identifier and one-shot absolute date', async () => {
+  const submitted = [];
+  const expo = {
+    SchedulableTriggerInputTypes: { DATE: 'date' },
+    scheduleNotificationAsync: async options => {
+      submitted.push(options);
+      return options.identifier;
+    },
+  };
+  const alerts = {};
+  const loadAlerts = compileAdapter('./notifications.ts');
+  loadAlerts(name => {
+    if (name === './testQueue') return {};
+    assert.equal(name, 'expo-notifications');
+    return expo;
+  }, alerts);
+  const id = 'insisto-task-math-a-v1-followup';
+  const metadata = { ...data, taskId: 'math-a' };
+  const originalBody = 'Next: Solve five practice problems';
+  const editedBody = 'Next: Solve two slope problems';
+  for (const body of [originalBody, editedBody]) {
+    assert.equal(await alerts.scheduleLocalAlert(id, metadata.dueAt, 'Study for math', body, metadata), id);
+  }
+  const [original, edited] = submitted;
+  assert.equal(original.identifier, id);
+  assert.equal(original.content.body, originalBody);
+  assert.deepEqual(original.content.data, metadata);
+  assert.deepEqual(original.trigger, { type: 'date', date: new Date(metadata.dueAt) });
+  assert.deepEqual(edited, { ...original, content: { ...original.content, body: editedBody } });
 });

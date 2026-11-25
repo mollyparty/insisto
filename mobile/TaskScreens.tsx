@@ -210,7 +210,9 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
         {!done && <PermissionNotice permission={snapshot.permission} onPermission={onPermission} busy={busy} />}
         {checklist.length > 0 && (
           <View style={s.field}>
-            <Text accessibilityRole="header" style={s.groupTitle}>Chemistry checklist</Text>
+            <Text accessibilityRole="header" style={s.groupTitle}>
+              {task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
+            </Text>
             <Text style={styles.muted}>{checkedCount} of {checklist.length} checked</Text>
             {checklist.map(step => (
               <Pressable key={step.id}

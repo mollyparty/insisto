@@ -11,6 +11,7 @@ Insisto is a student reminder app that points you to the next unfinished step. Y
 - Create and edit tasks from **Today**. Tasks, completion, and checklist progress persist on the phone across relaunch.
 - Use **Important** to give a task visual priority. Use **Follow up if still open** independently to schedule a second alert. Ordinary tasks can include a first step you write yourself.
 - Start **Study for chemistry** with three prepared steps: **Review chapter 4 notes**, **Do five practice problems**, and **Review your mistakes**.
+- Choose **Use Math checklist** for **Study for math**. Edit its three step labels while creating the task or later in **Edit task**. Task Detail keeps the checkmarks as you rename steps.
 - Check off chapter 4 while the follow-up is pending. Its text changes to **“Next: Do five practice problems”** at the original scheduled time. Tapping it opens the same task.
 - Checking every step clears the pending follow-up. **Mark done** completes the task and cancels its remaining alerts. Other tasks keep their schedules.
 
@@ -49,4 +50,4 @@ At the Chemistry checkpoint, TypeScript, all 51 automated tests, the iOS bundle 
 
 ## Roadmap
 
-Next are Math and Barbershop templates using the same checklist workflow, followed by a visual review of Today against Demo V2. AI-assisted plan suggestions, deadline-based start-time planning, and classroom integrations are future work.
+The editable Math checklist is ready for the [three locked-iPhone checks](mobile/DEVICE-TEST.md#editable-math-checklist). The Barbershop template, a visual review of Today against Demo V2, AI-assisted plan suggestions, deadline-based start-time planning, and classroom integrations are future work.

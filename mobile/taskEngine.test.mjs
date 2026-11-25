@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   createTaskEngine, DEFAULT_FOLLOWUP_MS, followupAt, futurePending, nextPending,
   TEST_FOLLOWUP_MS, validateDraft, freshChemistryChecklist, FOLLOWUP_GUARD_MS,
+  freshMathChecklist, createMathEditPatch,
 } from './taskEngine.ts';
 
 const start = Date.UTC(2026, 10, 24, 12);
@@ -543,4 +544,313 @@ test('concurrent changes read fresh step state; a stale repeated tap does not to
   assert.deepEqual(state.saved[0].checklist.map(step => step.checked), [true, true, false]);
   assert.deepEqual(state.requests.filter(row => row.kind === 'followup').map(row => row.body), ['Next: Review your mistakes']);
   assert.equal(state.scheduled.length, 4);
+});
+
+function mathDraft(draft) {
+  return { ...draft, title: 'Study for math', firstStep: '', checklistTemplate: 'math',
+    checklist: freshMathChecklist() };
+}
+
+async function mathAndChemistry() {
+  const f = chemistryFixture();
+  const chemistry = (await f.engine.save(f.draft)).tasks[0];
+  const math = (await f.engine.save(mathDraft(f.draft))).tasks[1];
+  return { ...f, chemistry, math };
+}
+
+function editLabel(opening, stepId, text, fields = {}) {
+  const checklist = opening.checklist.map(step => step.id === stepId ? { ...step, text } : step);
+  return createMathEditPatch(opening, { ...opening, ...fields, checklist });
+}
+
+// Track actual storage and bridge mutations, including a redundant write of identical values.
+function countMutations(deps, state) {
+  const write = deps.write;
+  let writes = 0;
+  deps.write = async tasks => { writes++; await write(tasks); };
+  return () => ({ writes, adds: state.scheduled.length, removes: state.cancelled.length });
+}
+
+test('Math instances with identical titles own independent progress and labels, including duplicate step copy', async () => {
+  const { draft, engine, state } = chemistryFixture();
+  const seed = mathDraft(draft);
+  assert.deepEqual(seed.checklist.map(step => step.text),
+    ['Review class notes', 'Solve five practice problems', 'Check and correct your answers']);
+  seed.title = 'Study for chemistry';
+  seed.checklist[0].text = '  Review equations  ';
+  seed.checklist[1].text = 'Review equations';
+  const first = (await engine.save(seed)).tasks[0];
+  const second = (await engine.save({ ...mathDraft(draft), title: seed.title })).tasks[1];
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.checklist[0].text, 'Review equations');
+  assert.equal(second.checklist[0].text, 'Review class notes');
+  assert.ok(state.requests.filter(row => row.kind === 'initial').every(row => !row.body.includes('chemistry')));
+  const before = structuredClone(state.requests);
+  const additions = state.scheduled.length;
+  const check = await engine.setStepChecked(first.id, first.checklist[0].id, true);
+  assert.deepEqual(check.tasks[0].checklist.map(step => step.checked), [true, false, false]);
+  assert.deepEqual(check.tasks[1], second);
+  // The next step ID changed, but its notification wording is identical.
+  assert.deepEqual(check.pending, before);
+  assert.equal(state.scheduled.length, additions);
+  assert.deepEqual(state.cancelled, []);
+});
+
+test('stale Math editors merge only their own labels across a checkoff, preserving native identity and Chemistry', async () => {
+  const { engine, deps, state, math, chemistry } = await mathAndChemistry();
+  const a = structuredClone(math);
+  const b = structuredClone(math);
+  const initial = state.requests.find(row => row.taskId === math.id && row.kind === 'initial');
+  const follow = state.requests.find(row => row.taskId === math.id && row.kind === 'followup');
+  const chemistryRows = structuredClone(state.requests.filter(row => row.taskId === chemistry.id));
+  const adds = state.scheduled.length;
+  await engine.editMath(math.id, editLabel(a, a.checklist[0].id, 'Review algebra notes'));
+  await engine.setStepChecked(math.id, math.checklist[0].id, true);
+  await engine.editMath(math.id, editLabel(b, b.checklist[1].id, 'Solve two slope problems'));
+
+  const after = await createTaskEngine(deps).refresh();
+  assert.equal(after.tasks.find(task => task.id === math.id).revision, math.revision);
+  assert.deepEqual(after.tasks.find(task => task.id === math.id).checklist, [
+    { ...a.checklist[0], text: 'Review algebra notes', checked: true },
+    { ...b.checklist[1], text: 'Solve two slope problems' }, math.checklist[2],
+  ]);
+  assert.deepEqual(after.pending.filter(row => row.taskId === math.id && row.kind === 'initial'), [initial]);
+  assert.deepEqual(after.pending.filter(row => row.taskId === math.id && row.kind === 'followup'),
+    [{ ...follow, body: 'Next: Solve two slope problems' }]);
+  assert.deepEqual(after.pending.filter(row => row.taskId === chemistry.id), chemistryRows);
+  assert.deepEqual(state.scheduled.slice(adds), [
+    { ...follow, body: 'Next: Review algebra notes' }, { ...follow, body: 'Next: Solve five practice problems' },
+    { ...follow, body: 'Next: Solve two slope problems' },
+  ]);
+  assert.deepEqual(state.cancelled, []);
+});
+
+test('editing an inactive Math label does not repair a missing initial request while its time is still ahead', async () => {
+  const { engine, state, math } = await mathAndChemistry();
+  state.requests = state.requests.filter(row => row.taskId !== math.id || row.kind !== 'initial');
+  const before = structuredClone(state.requests);
+  const adds = state.scheduled.length;
+  const edited = await engine.editMath(math.id, editLabel(math, math.checklist[1].id, '  Solve two equations  '));
+  assert.equal(edited.tasks.find(task => task.id === math.id).checklist[1].text, 'Solve two equations');
+  assert.deepEqual(edited.pending, before);
+  assert.equal(state.scheduled.length, adds);
+  assert.deepEqual(state.cancelled, []);
+});
+
+test('active and inactive Math text edits keep an unresolved future initial reminder actionable without repairing it', async () => {
+  const { engine, deps, state, math, chemistry } = await mathAndChemistry();
+  const initial = state.requests.find(row => row.taskId === math.id && row.kind === 'initial');
+  const follow = state.requests.find(row => row.taskId === math.id && row.kind === 'followup');
+  const other = structuredClone(state.requests.filter(row => row.taskId === chemistry.id));
+  state.requests = state.requests.filter(row => row.id !== initial.id);
+  const schedule = deps.queue.schedule;
+  deps.queue.schedule = async plan => plan.id === initial.id ? plan.id : schedule(plan);
+  const failed = await engine.refresh();
+  assert.match(failed.issues[math.id], /reminder/i);
+  deps.queue.schedule = schedule;
+  const adds = state.scheduled.length;
+
+  const active = await engine.editMath(math.id, editLabel(math, math.checklist[0].id, 'Review formulas'));
+  const inactive = await engine.editMath(math.id, editLabel(math, math.checklist[2].id, 'Compare your answers'));
+  for (const result of [active, inactive]) {
+    assert.match(result.issues[math.id], /reminder|initial/i);
+    assert.match(result.issues[math.id], /confirm|retry/i);
+    assert.deepEqual(result.pending.filter(row => row.taskId === math.id), [{ ...follow, body: 'Next: Review formulas' }]);
+    assert.deepEqual(result.pending.filter(row => row.taskId === chemistry.id), other);
+  }
+  assert.deepEqual(state.scheduled.slice(adds), [{ ...follow, body: 'Next: Review formulas' }]);
+  assert.deepEqual(state.cancelled, []);
+});
+
+test('a conflicting step rejects every field atomically; an already-applied Math edit is write-free', async () => {
+  const { engine, deps, state, math } = await mathAndChemistry();
+  const mutations = countMutations(deps, state);
+  const [step] = math.checklist;
+  const accepted = editLabel(math, step.id, 'Study variables');
+  await engine.editMath(math.id, accepted);
+  const before = mutations();
+  const stored = structuredClone(state.saved);
+  const rows = structuredClone(state.requests);
+  await assert.rejects(engine.editMath(math.id, editLabel(math, step.id, 'Study graphs', { title: 'My exam' })),
+    /changed|conflict/i);
+  await engine.editMath(math.id, accepted);
+  assert.deepEqual(mutations(), before);
+  assert.deepEqual(state.saved, stored);
+  assert.deepEqual(state.requests, rows);
+});
+
+test('blank Math labels, a missing changed step, missing task and a Chemistry target cannot mutate storage or alerts', async () => {
+  const { engine, deps, state, draft, math, chemistry } = await mathAndChemistry();
+  const mutations = countMutations(deps, state);
+  const before = mutations();
+  const blank = mathDraft(draft);
+  blank.checklist[1].text = '   ';
+  await assert.rejects(engine.save(blank), /step|blank|text/i);
+  await assert.rejects(async () => engine.editMath(math.id, editLabel(math, math.checklist[1].id, '  ')),
+    /step|blank|text/i);
+  const patch = editLabel(math, math.checklist[0].id, 'A new label');
+  const missingStep = structuredClone(patch);
+  missingStep.labels[0].id = 'no-such-step';
+  await assert.rejects(engine.editMath(math.id, missingStep), /step|changed|available/i);
+  await assert.rejects(engine.editMath('absent', patch), /task|available/i);
+  await assert.rejects(engine.editMath(chemistry.id, patch), /math|checklist|changed/i);
+  assert.deepEqual(mutations(), before);
+});
+
+test('a stale label save preserves newer title, priority, absolute schedule and disabled follow-up', async () => {
+  const { engine, state, math, chemistry } = await mathAndChemistry();
+  const other = structuredClone(state.requests.filter(row => row.taskId === chemistry.id));
+  const current = { ...math, title: 'Algebra exam', important: true, reminderAt: math.reminderAt + 240_000,
+    shortTest: true, followUp: false };
+  const changed = await engine.editMath(math.id, createMathEditPatch(math, current));
+  const stored = changed.tasks.find(task => task.id === math.id);
+  const onlyMath = state.requests.filter(row => row.taskId === math.id);
+  assert.deepEqual(onlyMath.map(row => [row.kind, row.dueAt]), [['initial', current.reminderAt]]);
+  assert.deepEqual(state.requests.filter(row => row.taskId === chemistry.id), other);
+  const adds = state.scheduled.length, removes = state.cancelled.length;
+
+  const edited = await engine.editMath(math.id, editLabel(math, math.checklist[0].id, 'Factor a polynomial'));
+  assert.deepEqual(edited.tasks.find(task => task.id === math.id), {
+    ...stored, checklist: [{ ...math.checklist[0], text: 'Factor a polynomial' }, ...math.checklist.slice(1)],
+  });
+  assert.deepEqual(edited.pending.filter(row => row.taskId === math.id), onlyMath);
+  assert.equal(state.scheduled.length, adds);
+  assert.equal(state.cancelled.length, removes);
+});
+
+test('divergent title and timing changes reject the whole stale save before native or storage writes', async () => {
+  const { engine, deps, state, math } = await mathAndChemistry();
+  const mutations = countMutations(deps, state);
+  await engine.editMath(math.id, createMathEditPatch(math, { ...math, title: 'Math review', shortTest: true }));
+  const before = mutations();
+  for (const fields of [{ title: 'Written exam' }, { reminderAt: math.reminderAt + 240_000 }]) {
+    const patch = editLabel(math, math.checklist[0].id, 'Unexpected label', fields);
+    await assert.rejects(engine.editMath(math.id, patch), /changed|conflict/i);
+  }
+  assert.equal(state.saved.find(task => task.id === math.id).checklist[0].text, 'Review class notes');
+  assert.deepEqual(mutations(), before);
+});
+
+test('Math text edited while permission is off becomes the sole still-future request after recovery', async () => {
+  const { engine, deps, state, draft } = chemistryFixture();
+  state.permission = 'settings';
+  const task = (await engine.save(mathDraft(draft))).tasks[0];
+  state.now = task.reminderAt + 10_000;
+  const denied = await engine.editMath(task.id, editLabel(task, task.checklist[0].id, 'Review the graph'));
+  assert.deepEqual(denied.pending, []);
+  assert.equal(state.scheduled.length, 0);
+  state.permission = 'allowed';
+  const recovered = await createTaskEngine(deps).refresh();
+  assert.deepEqual(recovered.pending.map(row => [row.taskId, row.kind, row.body, row.dueAt]),
+    [[task.id, 'followup', 'Next: Review the graph', followupAt(task)]]);
+});
+
+test('failure to persist a Math edit keeps the last saved label and existing native requests', async () => {
+  const { engine, deps, state, math } = await mathAndChemistry();
+  const rows = structuredClone(state.requests);
+  const adds = state.scheduled.length;
+  deps.write = async () => { throw new Error('Storage unavailable'); };
+  await assert.rejects(engine.editMath(math.id, editLabel(math, math.checklist[0].id, 'Draw a graph')),
+    /storage unavailable/i);
+  assert.equal(state.saved.find(task => task.id === math.id).checklist[0].text, 'Review class notes');
+  assert.deepEqual(state.requests, rows);
+  assert.equal(state.scheduled.length, adds);
+  assert.deepEqual(state.cancelled, []);
+});
+
+test('retry of Math text persisted just before a storage error either verifies native copy or reports the stale request', async () => {
+  const { engine, deps, state, math, chemistry } = await mathAndChemistry();
+  const follow = state.requests.find(row => row.taskId === math.id && row.kind === 'followup');
+  const initial = state.requests.find(row => row.taskId === math.id && row.kind === 'initial');
+  const other = structuredClone(state.requests.filter(row => row.taskId === chemistry.id));
+  const adds = state.scheduled.length;
+  const patch = editLabel(math, math.checklist[0].id, 'Review graphs');
+  const write = deps.write;
+  deps.write = async tasks => {
+    await write(tasks);
+    throw new Error('Storage acknowledgement lost');
+  };
+  await assert.rejects(engine.editMath(math.id, patch), /acknowledgement/);
+  assert.equal(state.saved.find(task => task.id === math.id).checklist[0].text, 'Review graphs');
+  assert.equal(state.scheduled.length, adds);
+  assert.deepEqual(state.requests.find(row => row.id === follow.id), follow);
+  deps.write = write;
+
+  const retry = await engine.editMath(math.id, patch);
+  const expected = { ...follow, body: 'Next: Review graphs' };
+  const pending = retry.pending.filter(row => row.taskId === math.id && row.kind === 'followup');
+  if (pending.length === 1 && pending[0].body === expected.body) {
+    assert.deepEqual(pending, [expected]);
+  } else {
+    assert.deepEqual(pending, [follow]);
+    assert.match(retry.issues[math.id], /follow-up/i);
+    assert.match(retry.issues[math.id], /retry/i);
+  }
+  const recovered = await engine.refresh();
+  assert.deepEqual(recovered.pending.filter(row => row.taskId === math.id), [initial, expected]);
+  assert.equal(recovered.issues[math.id], undefined);
+  assert.deepEqual(state.scheduled.slice(adds), [expected]);
+  assert.deepEqual(state.cancelled, []);
+  assert.deepEqual(recovered.pending.filter(row => row.taskId === chemistry.id), other);
+});
+
+test('Done queued behind a pending Math edit survives refresh; a later stale edit cannot reopen it', async () => {
+  const { engine, deps, state, math, chemistry } = await mathAndChemistry();
+  const other = structuredClone(state.requests.filter(row => row.taskId === chemistry.id));
+  const schedule = deps.queue.schedule;
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  deps.queue.schedule = async plan => {
+    started.resolve();
+    await release.promise;
+    return schedule(plan);
+  };
+  const patch = editLabel(math, math.checklist[0].id, 'Review polynomials');
+  const editing = engine.editMath(math.id, patch);
+  await Promise.race([started.promise, editing.then(() => { throw new Error('Expected active-label replacement'); })]);
+  const refreshing = engine.refresh();
+  const completing = engine.complete(math.id);
+  release.resolve();
+  await Promise.all([editing, refreshing, completing]);
+  const mutations = countMutations(deps, state);
+  const before = mutations();
+  await assert.rejects(engine.editMath(math.id, patch), /complet/i);
+  assert.deepEqual(mutations(), before);
+  const restored = await createTaskEngine(deps).refresh();
+  assert.deepEqual(restored.pending, other);
+  const completed = restored.tasks.find(task => task.id === math.id);
+  assert.equal(completed.completedAt, start);
+  assert.equal(completed.checklist[0].text, 'Review polynomials');
+  assert.deepEqual(completed.requestIds, []);
+});
+
+test('Math edits retain intent after a native readback failure and respect the original deadline guard', async () => {
+  const { engine, deps, state, math } = await mathAndChemistry();
+  const pending = deps.queue.pending;
+  const schedule = deps.queue.schedule;
+  const alert = state.requests.find(row => row.taskId === math.id && row.kind === 'followup');
+  deps.queue.schedule = async plan => {
+    await schedule(plan);
+    deps.queue.pending = async () => { throw new Error('readback unavailable'); };
+    throw new Error('bridge disconnected after native replacement');
+  };
+  const result = await engine.editMath(math.id, editLabel(math, math.checklist[0].id, 'Review fractions'));
+  assert.equal(result.pending, null);
+  assert.equal(state.saved.find(task => task.id === math.id).checklist[0].text, 'Review fractions');
+  deps.queue.pending = pending;
+  deps.queue.schedule = schedule;
+  const adds = state.scheduled.length;
+  const resumed = await createTaskEngine(deps).refresh();
+  assert.deepEqual(resumed.pending.filter(row => row.id === alert.id), [{ ...alert, body: 'Next: Review fractions' }]);
+  assert.equal(state.scheduled.length, adds);
+  state.now = alert.dueAt - FOLLOWUP_GUARD_MS;
+  const current = resumed.tasks.find(task => task.id === math.id);
+  const boundary = await engine.editMath(math.id, editLabel(current, current.checklist[0].id, 'Review diagrams'));
+  assert.match(boundary.issues[math.id], /unverified/i);
+  assert.equal(boundary.tasks.find(task => task.id === math.id).checklist[0].text, 'Review diagrams');
+  assert.deepEqual(boundary.pending.filter(row => row.id === alert.id), [{ ...alert, body: 'Next: Review fractions' }]);
+  state.requests = [];
+  state.now = alert.dueAt + 1;
+  await createTaskEngine(deps).refresh();
+  assert.equal(state.scheduled.length, adds);
 });

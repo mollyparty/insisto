@@ -6,7 +6,7 @@
 
 ## Revised Milestone 1 · Chemistry checklist
 
-**Device status: unverified.** These runs use new template tasks. Existing chemistry tasks keep their original behavior.
+Claudio reported both Chemistry runs below passed on the locked iPhone 14 Pro at the Chemistry checkpoint. Exact timestamps and request IDs were not recorded here. Use fresh template tasks to repeat these runs.
 
 1. Open **Today → Add task → Use Chemistry checklist**. Enable **Follow up if still open** and **Short test timing**, then **Save reminder**. Use a fresh task for each run. The first reminder is due about 30 seconds after Save. The original follow-up is due about 90 seconds after Save.
 2. Open **More options → Scheduled requests**. Find the Chemistry follow-up whose body is **Next: Review chapter 4 notes**. Screenshot its task ID, request ID, and **Due UTC**, then go Home and lock. Keep enough time for this initial inspection.
@@ -25,6 +25,34 @@ npm.cmd start -- --port 8081
 ```
 
 Today should offer **Add task**. For timed checks, note your Focus, Scheduled Summary and Expo Go Lock Screen settings. First enable notifications for the delivery tests. Keep Metro available for the cold-launch check.
+
+## Editable Math checklist
+
+**Device status: unverified.** Use a fresh Chemistry task and Math task for each run. Complete each pair individually after recording its result. If you give a Math task a run-specific title, do so before recording its original schedule.
+
+1. Connect the iPhone 14 Pro and laptop to the same Wi-Fi. Start Metro as described above, scan its QR code, and enable notifications in Insisto. Record iOS, Expo Go, Focus, Scheduled Summary, Lock Screen alerts, and preview visibility.
+2. In **Today → Add task → Use Chemistry checklist**, turn **Follow up if still open** on and **Short test timing** off. Use **Time → Done choosing** to set the first alert at least 15 minutes ahead (45 minutes ahead for the normal-timing fallback). Save. Make sure both Chemistry alerts fall after the entire Math observation window.
+3. For each snapshot, open **Today → More options → Scheduled requests**. Record task ID, request ID, kind, body, and full **Due UTC** for both Chemistry rows and all pending Math rows. The inspector's **Refresh requests** reads the native queue. Record any discrepancy before using the separate retry action.
+
+**Run A — checkoff and delivery**
+
+1. Open **Add task → Use Math checklist**, leave Follow up on, enable **Short test timing**, and tap **Save reminder**. The first alert is about 30 seconds after Save; the follow-up is 60 seconds after the first. Capture the original pair, including **Next: Review class notes**, then lock before the first alert.
+2. Tap that first Math alert from the lock screen and check **Review class notes**. Tap **Back to Today** and inspect the queue. Exactly one Math follow-up must read **Next: Solve five practice problems**, with the original request ID, task ID, and identical Due UTC. Verify both Chemistry rows match the baseline.
+3. Relock before the follow-up, preferably with 10 seconds to spare. Stay locked through **Due UTC + 15 seconds**, count the presentations, then tap the follow-up. Expect one updated alert opening the correct Math task with only step 1 checked.
+
+**Run B — early Done**
+
+1. With fresh tasks, repeat Run A through the post-checkoff snapshot. Return to **Today → the open Math task → Mark done** before its follow-up deadline. Confirm **Completed** on Today.
+2. Inspect once more before the deadline: zero Math requests, both original Chemistry IDs, bodies, and deadlines intact. Relock and observe through **Math Due UTC + 15 seconds**. Expect no Math follow-up. If inspection and cancellation take too long, repeat with ordinary timing.
+
+**Run C — delivery of an edited label**
+
+1. With fresh later Chemistry reminders in place, create Math with **Follow up** off, **Short test timing** off, and its first reminder about five minutes ahead. Save, reopen Math, and tap **Edit task**. Turn Follow up and Short test timing on. Tap **Choose a date and time** and confirm the original future first time and a follow-up one minute later. Tap **Save changes**. Take the baseline now, after this deliberate timing change. Verify the actual pair in the queue, including **Next: Review class notes**.
+2. Well before the first alert, check **Review class notes** in Math Detail. Capture a second snapshot showing **Next: Solve five practice problems**. Return to Math, tap **Edit task**, change only **Math step 2** to **Solve two slope problems**, and tap **Save changes** without restarting the timer.
+3. Capture the third snapshot. Require exactly one Math **follow-up** reading **Next: Solve two slope problems**. Compare its task ID, request ID, and exact Due UTC across all three snapshots. The Math initial is still pending at its original time. Both Chemistry records match the baseline. Allow about two minutes for these checks.
+4. Lock before the Math initial and leave that first notification alone. Count the edited follow-up through **Due UTC + 15 seconds**, then tap it. Expect one presentation with the edited wording, opening the same task with step 1 checked and the saved step 2 label unchecked.
+
+**Timing fallback and evidence.** If the custom-time pair on the phone differs from its preview or the short interval is too tight, mark that attempt unverified. Use fresh tasks, leave **Short test timing** off, choose a Math first reminder several minutes ahead, and allow the full regular 30-minute follow-up interval. Place the Chemistry initial later than Math's deadline plus 15 seconds. For A and C, report the exact queue deadline separately from the actual lock-screen presentation time, count, observed delay, and tap destination. Use a second clock with seconds if available. For B, report the queue result and the end time of the quiet window. Repeat ambiguity with fresh tasks; leave elapsed or delivered requests alone. Record a confirmed duplicate, wrong body, changed deadline, wrong destination, or changed Chemistry request as a failure.
 
 ## Two headline runs
 
