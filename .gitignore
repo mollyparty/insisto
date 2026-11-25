@@ -1,0 +1,11 @@
+.insisto-local/
+node_modules/
+.expo/
+dist/
+.env
+.env.*
+
+# Private design sources. Review publication rights before including them.
+/1.svg
+/5.svg
+/Insisto MVP Demo V2.png
