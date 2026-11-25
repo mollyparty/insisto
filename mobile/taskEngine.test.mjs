@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createTaskEngine, DEFAULT_FOLLOWUP_MS, followupAt, futurePending, nextPending,
-  TEST_FOLLOWUP_MS, validateDraft,
+  TEST_FOLLOWUP_MS, validateDraft, freshChemistryChecklist, FOLLOWUP_GUARD_MS,
 } from './taskEngine.ts';
 
 const start = Date.UTC(2026, 10, 24, 12);
@@ -270,4 +270,277 @@ test('system denial clears previous allowed requests and restores only the eligi
   state.permission = 'allowed';
   const restored = await engine.refresh();
   assert.deepEqual(restored.pending.map(alert => alert.kind), ['followup']);
+});
+
+// The SDK 58 iOS adapter returns the identifier supplied to the native request.
+function chemistryFixture() {
+  const f = fixture();
+  f.draft.checklist = freshChemistryChecklist();
+  f.deps.queue.schedule = async plan => {
+    f.state.scheduled.push(structuredClone(plan));
+    f.state.requests = [...f.state.requests.filter(row => row.id !== plan.id), structuredClone(plan)];
+    return plan.id;
+  };
+  return f;
+}
+
+test('fresh checklist has stable ordered independent steps; manual chemistry retains its legacy copy', async () => {
+  const a = freshChemistryChecklist();
+  const b = freshChemistryChecklist();
+  a[0].checked = true;
+  assert.deepEqual(b.map(s => s.text), ['Review chapter 4 notes', 'Do five practice problems', 'Review your mistakes']);
+  assert.ok(b.every(s => s.checked === false));
+  assert.equal(new Set(a.map(s => s.id)).size, 3);
+  const {engine, draft} = fixture();
+  const legacy = await engine.save(draft);
+  assert.equal(legacy.tasks[0].checklist, undefined);
+  assert.match(legacy.pending[1].body, /^First step:/);
+});
+
+test('updating the earliest incomplete step replaces the OS body in place and preserves all other slots', async () => {
+  const {engine, state, draft} = chemistryFixture();
+  const first = await engine.save(draft);
+  const task = first.tasks[0];
+  const initial = first.pending[0], follow = first.pending[1];
+  assert.equal(follow.body, 'Next: Review chapter 4 notes');
+  await engine.save({...draft, title: 'Other', checklist: undefined});
+  const other = structuredClone(state.requests.filter(row => row.taskId !== task.id));
+  const changed = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.equal(changed.tasks[0].revision, task.revision);
+  assert.deepEqual(changed.pending.find(row => row.id === initial.id), initial);
+  assert.deepEqual(changed.pending.filter(row => row.taskId !== task.id), other);
+  assert.deepEqual(changed.pending.find(row => row.id === follow.id), {...follow, body: 'Next: Do five practice problems'});
+  assert.equal(changed.tasks[0].completedAt, null);
+  assert.deepEqual(state.cancelled, []);
+  assert.equal(state.scheduled.length, 5);
+  const repeated = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.equal(state.scheduled.length, 5);
+  assert.deepEqual(repeated.tasks[0].checklist, changed.tasks[0].checklist);
+});
+
+test('checking a later step retains existing follow-up; stale editor cannot overwrite checked steps', async () => {
+  const {engine, state, draft} = chemistryFixture();
+  const first = await engine.save(draft);
+  const task = first.tasks[0];
+  await engine.setStepChecked(task.id, task.checklist[1].id, true);
+  assert.equal(state.scheduled.length, 2);
+  const edited = await engine.save({...draft, important: true}, task.id);
+  assert.equal(edited.tasks[0].checklist[1].checked, true);
+  assert.equal(edited.tasks[0].revision, task.revision);
+  assert.equal(state.scheduled.length, 2);
+  await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.equal(state.requests.find(row => row.kind === 'followup').body, 'Next: Review your mistakes');
+});
+
+test('all checked suppresses only the follow-up; unchecking before original due restores exactly one', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const initial = await engine.save(draft);
+  const task = initial.tasks[0];
+  for (const step of task.checklist) await engine.setStepChecked(task.id, step.id, true);
+  assert.deepEqual(state.requests, [initial.pending[0]]);
+  assert.equal(state.saved[0].completedAt, null);
+  assert.equal(state.saved[0].checklistFollowup.state, 'suppressed');
+  const restored = await createTaskEngine(deps).setStepChecked(task.id, task.checklist[1].id, false);
+  assert.deepEqual(restored.pending, [initial.pending[0], {...initial.pending[1], body: 'Next: Do five practice problems'}]);
+  const recovered = await engine.refresh();
+  assert.equal(recovered.pending.length, 2);
+  assert.equal(Object.keys(recovered.issues).length, 0);
+});
+
+test('lost prior follow-up stays absent across progress, all-checked, permission changes, ordinary edit and restart', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const original = await engine.save(draft);
+  const task = original.tasks[0];
+  state.requests = state.requests.filter(row => row.kind !== 'followup');
+  const progress = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.match(progress.issues[task.id], /unverified/);
+  assert.equal(state.saved[0].checklistFollowup.state, 'closed');
+  for (const step of task.checklist) await engine.setStepChecked(task.id, step.id, true);
+  state.permission = 'settings';
+  await engine.refresh();
+  await engine.setStepChecked(task.id, task.checklist[0].id, false);
+  state.permission = 'allowed';
+  await createTaskEngine(deps).refresh();
+  await engine.save({...draft, title: 'Chemistry practice'}, task.id);
+  assert.equal(state.scheduled.filter(row => row.kind === 'followup').length, 1);
+});
+
+test('near-deadline progress is saved without replacing or replaying; later retry cannot recreate elapsed follow-up', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const original = await engine.save(draft);
+  const task = original.tasks[0], follow = original.pending[1];
+  state.now = follow.dueAt - FOLLOWUP_GUARD_MS;
+  state.requests = [follow];
+  const changed = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.match(changed.issues[task.id], /unverified/);
+  assert.equal(changed.tasks[0].checklist[0].checked, true);
+  assert.deepEqual(state.requests, [follow]);
+  state.requests = [];
+  state.now = follow.dueAt + 1;
+  await createTaskEngine(deps).refresh();
+  assert.equal(state.scheduled.length, 2);
+});
+
+test('disappearance between immediate fresh reads blocks a same-id update before the original deadline', async () => {
+  const {engine, state, deps, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  const read = deps.queue.pending;
+  let checks = 0;
+  deps.queue.pending = async () => {
+    if (++checks === 3) state.requests = state.requests.filter(row => row.kind !== 'followup');
+    return read();
+  };
+  const changed = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.match(changed.issues[task.id], /unverified/);
+  assert.equal(state.scheduled.length, 2);
+  await createTaskEngine(deps).refresh();
+  assert.equal(state.scheduled.length, 2);
+});
+
+test('stale body retained by native scheduler shows uncertainty and can retry only against the existing request', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const original = await engine.save(draft);
+  const task = original.tasks[0], follow = original.pending[1];
+  const schedule = deps.queue.schedule;
+  deps.queue.schedule = async plan => plan.id;
+  const failed = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.match(failed.issues[task.id], /different text/);
+  assert.equal(failed.pending.find(row => row.id === follow.id).body, follow.body);
+  assert.equal(futurePending(failed.tasks[0], failed.pending, state.now).some(row => row.kind === 'followup'), false);
+  deps.queue.schedule = schedule;
+  const retried = await createTaskEngine(deps).refresh();
+  assert.equal(retried.pending.find(row => row.id === follow.id).body, 'Next: Do five practice problems');
+  assert.equal(retried.issues[task.id], undefined);
+});
+
+test('interruption after same-ID replacement and before final queue read recovers latest native body without adds', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  const schedule = deps.queue.schedule, read = deps.queue.pending;
+  deps.queue.schedule = async plan => {
+    const id = await schedule(plan);
+    deps.queue.pending = async () => { throw new Error('bridge disconnected'); };
+    return id;
+  };
+  const interrupted = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.equal(interrupted.pending, null);
+  assert.equal(state.saved[0].checklist[0].checked, true);
+  deps.queue.pending = read;
+  const relaunched = await createTaskEngine(deps).refresh();
+  assert.equal(relaunched.pending.find(row => row.kind === 'followup').body, 'Next: Do five practice problems');
+  assert.equal(state.scheduled.length, 3);
+});
+
+test('interrupted suppression cannot grant permission to replay an absent follow-up', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  for (const step of task.checklist.slice(0, 2)) await engine.setStepChecked(task.id, step.id, true);
+  const write = deps.write;
+  deps.write = async tasks => {
+    if (tasks[0].checklistFollowup?.state === 'suppressed') throw new Error('lost confirmation');
+    await write(tasks);
+  };
+  await engine.setStepChecked(task.id, task.checklist[2].id, true);
+  assert.equal(state.saved[0].checklistFollowup.state, 'closed');
+  deps.write = write;
+  const restored = await createTaskEngine(deps).setStepChecked(task.id, task.checklist[2].id, false);
+  assert.equal(restored.pending.some(row => row.kind === 'followup'), false);
+  assert.match(restored.issues[task.id], /unverified/);
+});
+
+test('completion racing progress is durable; later changes cannot reopen the task', async () => {
+  const {engine, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  await Promise.all([engine.setStepChecked(task.id, task.checklist[0].id, true), engine.complete(task.id)]);
+  await assert.rejects(engine.setStepChecked(task.id, task.checklist[0].id, false), /completed/);
+  assert.equal(state.saved[0].completedAt, start);
+  assert.deepEqual(state.requests, []);
+  assert.deepEqual((await engine.refresh()).pending, []);
+});
+
+test('permission-denied progress and follow-up disabled leave no follow-up; known permission restoration arms only a future eligible alert', async () => {
+  const {engine, state, draft} = chemistryFixture();
+  state.permission = 'ask';
+  const task = (await engine.save(draft)).tasks[0];
+  await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  assert.deepEqual(state.requests, []);
+  state.now = task.reminderAt + 1;
+  state.permission = 'allowed';
+  const recovered = await engine.refresh();
+  assert.deepEqual(recovered.pending.map(row => row.body), ['Next: Do five practice problems']);
+  await engine.save({...draft, followUp: false}, task.id);
+  await engine.setStepChecked(task.id, task.checklist[1].id, true);
+  assert.deepEqual(state.requests, []);
+});
+
+test('a final check near or after the due time saves progress and leaves a lingering native request alone', async () => {
+  for (const delta of [-1, 0, 1]) {
+    const {engine, state, draft} = chemistryFixture();
+    const task = (await engine.save(draft)).tasks[0];
+    for (const step of task.checklist.slice(0, 2)) await engine.setStepChecked(task.id, step.id, true);
+    const follow = state.requests.find(row => row.kind === 'followup');
+    state.requests = [follow];
+    state.now = follow.dueAt + delta;
+    const changed = await engine.setStepChecked(task.id, task.checklist[2].id, true);
+    assert.match(changed.issues[task.id], /unverified/);
+    assert.ok(state.saved[0].checklist.every(step => step.checked));
+    assert.equal(state.saved[0].completedAt, null);
+    assert.deepEqual(state.requests, [follow]);
+    assert.deepEqual(state.cancelled, []);
+  }
+});
+
+test('a failed final-step suppression reports the remaining native alert; retry verifies removal', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  for (const step of task.checklist.slice(0, 2)) await engine.setStepChecked(task.id, step.id, true);
+  const cancel = deps.queue.cancel;
+  deps.queue.cancel = async () => {};
+  const failed = await engine.setStepChecked(task.id, task.checklist[2].id, true);
+  assert.match(failed.issues[task.id], /still pending/);
+  assert.equal(failed.pending.filter(row => row.kind === 'followup').length, 1);
+  deps.queue.cancel = cancel;
+  const retry = await engine.refresh();
+  assert.equal(retry.issues[task.id], undefined);
+  assert.equal(state.saved[0].checklistFollowup.state, 'suppressed');
+  assert.deepEqual(state.requests.map(row => row.kind), ['initial']);
+});
+
+test('unchecking after a suppressed original deadline cannot arm another alert', async () => {
+  const {engine, deps, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  for (const step of task.checklist) await engine.setStepChecked(task.id, step.id, true);
+  const calls = state.scheduled.length;
+  state.now = followupAt(task) + 1;
+  state.requests = [];
+  const changed = await createTaskEngine(deps).setStepChecked(task.id, task.checklist[1].id, false);
+  assert.match(changed.issues[task.id], /unverified/);
+  assert.equal(state.saved[0].checklist[1].checked, false);
+  assert.equal(state.scheduled.length, calls);
+  assert.deepEqual(state.requests, []);
+});
+
+test('a duplicate with a different native identifier cannot verify the expected follow-up', async () => {
+  const {engine, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  const follow = state.requests.find(row => row.kind === 'followup');
+  state.requests.push({...follow, id: 'duplicate', body: 'Next: Do five practice problems'});
+  const changed = await engine.setStepChecked(task.id, task.checklist[0].id, true);
+  const ownedFollowups = changed.pending.filter(row => row.kind === 'followup');
+  assert.deepEqual(ownedFollowups, [{...follow, body: 'Next: Do five practice problems'}]);
+  assert.deepEqual(state.cancelled, ['duplicate']);
+});
+
+test('concurrent changes read fresh step state; a stale repeated tap does not toggle twice', async () => {
+  const {engine, state, draft} = chemistryFixture();
+  const task = (await engine.save(draft)).tasks[0];
+  await Promise.all([
+    engine.setStepChecked(task.id, task.checklist[0].id, true),
+    engine.setStepChecked(task.id, task.checklist[1].id, true),
+    engine.setStepChecked(task.id, task.checklist[1].id, true),
+    engine.refresh(),
+  ]);
+  assert.deepEqual(state.saved[0].checklist.map(step => step.checked), [true, true, false]);
+  assert.deepEqual(state.requests.filter(row => row.kind === 'followup').map(row => row.body), ['Next: Review your mistakes']);
+  assert.equal(state.scheduled.length, 4);
 });

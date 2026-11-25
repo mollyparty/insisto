@@ -25,6 +25,7 @@ type DetailProps = CommonProps & {
   onBack: () => void;
   onEdit: () => void;
   onDone: () => void;
+  onStepChecked: (stepId: string, checked: boolean) => void;
 };
 
 const todayDate = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -131,7 +132,7 @@ export function TodayScreen({
           </View>
           {options && (
             <View>
-              <Button title="Scheduled requests" variant="link" onPress={onQueue} />
+              <Button title="Scheduled requests" variant="link" disabled={busy} onPress={onQueue} />
               <Button title="Notification diagnostics" variant="link" onPress={onDiagnostics} />
             </View>
           )}
@@ -186,10 +187,12 @@ export function TodayScreen({
   );
 }
 
-export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit, onDone, onPermission, onRetry }: DetailProps) {
+export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked }: DetailProps) {
   const done = task.completedAt !== null;
   const next = !done && snapshot.permission === 'allowed' ? nextPending(task, snapshot.pending, now) : null;
   const issue = [snapshot.issues['*'], snapshot.issues[task.id]].filter(Boolean).join(' ');
+  const checklist = task.checklist ?? [];
+  const checkedCount = checklist.filter(step => step.checked).length;
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -205,7 +208,28 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
         <StatusMessage message={notice} />
         <RetryNotice issue={issue} busy={busy} onRetry={onRetry} />
         {!done && <PermissionNotice permission={snapshot.permission} onPermission={onPermission} busy={busy} />}
-        {!!task.firstStep && (
+        {checklist.length > 0 && (
+          <View style={s.field}>
+            <Text accessibilityRole="header" style={s.groupTitle}>Chemistry checklist</Text>
+            <Text style={styles.muted}>{checkedCount} of {checklist.length} checked</Text>
+            {checklist.map(step => (
+              <Pressable key={step.id}
+                accessibilityRole="checkbox" accessibilityLabel={step.text}
+                accessibilityState={{ checked: step.checked, disabled: done || busy }}
+                disabled={done || busy} onPress={() => onStepChecked(step.id, !step.checked)}
+                style={({ pressed }) => [s.stepRow, pressed && s.pressed]}>
+                <View style={[s.checkBox, step.checked && s.checkedBox]}>
+                  {step.checked && <Text allowFontScaling={false} style={s.checkmark}>✓</Text>}
+                </View>
+                <Text style={[styles.body, s.stepText]}>{step.text}</Text>
+              </Pressable>
+            ))}
+            {!done && checkedCount === checklist.length && (
+              <Text style={styles.muted}>All steps checked. Mark the task done when you’re finished.</Text>
+            )}
+          </View>
+        )}
+        {!checklist.length && !!task.firstStep && (
           <View style={s.field}>
             <Text style={s.fieldLabel}>First step</Text>
             <Text selectable style={styles.body}>{task.firstStep}</Text>
@@ -258,4 +282,11 @@ const s = StyleSheet.create({
   footer: { paddingHorizontal: 22, paddingVertical: 10, backgroundColor: colors.paper },
   field: { gap: 6 },
   fieldLabel: { fontSize: 15, fontWeight: '700', color: colors.muted },
+  stepRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: colors.muted,
+    justifyContent: 'center', alignItems: 'center' },
+  checkedBox: { borderColor: colors.accent, backgroundColor: colors.accent },
+  checkmark: { color: colors.paper, fontSize: 16, fontWeight: '700' },
+  stepText: { flex: 1 },
 });

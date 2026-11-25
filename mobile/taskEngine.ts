@@ -1,6 +1,19 @@
 export const DEFAULT_FOLLOWUP_MS = 30 * 60_000;
 export const TEST_INITIAL_MS = 30_000;
 export const TEST_FOLLOWUP_MS = 60_000;
+// A native add and its queue readback are separate operations.
+export const FOLLOWUP_GUARD_MS = 2_000;
+export type ChecklistStep = { id: string; text: string; checked: boolean };
+
+export function freshChemistryChecklist(): ChecklistStep[] {
+  return [
+    { id: 'notes', text: 'Review chapter 4 notes', checked: false },
+    { id: 'problems', text: 'Do five practice problems', checked: false },
+    { id: 'mistakes', text: 'Review your mistakes', checked: false },
+  ];
+}
+
+type ChecklistFollowup = { id: string; dueAt: number; state: 'armed' | 'suppressed' | 'closed' };
 
 export type TaskDraft = {
   title: string;
@@ -9,6 +22,7 @@ export type TaskDraft = {
   important: boolean;
   followUp: boolean;
   shortTest: boolean;
+  checklist?: ChecklistStep[];
 };
 
 export type Task = TaskDraft & {
@@ -17,6 +31,7 @@ export type Task = TaskDraft & {
   createdAt: number;
   completedAt: number | null;
   requestIds: string[];
+  checklistFollowup?: ChecklistFollowup;
 };
 
 export type NativePending = {
@@ -25,6 +40,7 @@ export type NativePending = {
   revision: number;
   kind: 'initial' | 'followup';
   dueAt: number;
+  body?: string;
 };
 
 export type TaskAlert = NativePending & {title: string; body: string};
@@ -68,10 +84,29 @@ export function validateDraft(draft: TaskDraft, existing: Task | null | undefine
   return null;
 }
 
-function matches(task: Task, alert: NativePending): boolean {
+function matchesSlot(task: Task, alert: NativePending): boolean {
   if (task.id !== alert.taskId || task.revision !== alert.revision || task.completedAt !== null) return false;
   return alert.kind === 'initial' ? task.reminderAt === alert.dueAt
     : alert.kind === 'followup' && task.followUp && followupAt(task) === alert.dueAt;
+}
+
+function followupBody(task: Task): string | undefined {
+  if (task.checklist) {
+    const next = task.checklist.find(step => !step.checked);
+    return next ? `Next: ${next.text}` : undefined;
+  }
+  return task.firstStep ? `First step: ${task.firstStep}` : 'Open your task when you’re ready to start.';
+}
+
+function requestId(task: Task, kind: NativePending['kind']): string {
+  return `insisto-task-${task.id}-v${task.revision}-${kind}`;
+}
+
+function matches(task: Task, alert: NativePending): boolean {
+  if (!matchesSlot(task, alert)) return false;
+  if (!task.checklist || alert.kind !== 'followup') return true;
+  const body = followupBody(task);
+  return body !== undefined && alert.id === requestId(task, 'followup') && alert.body === body;
 }
 
 export function futurePending(task: Task, pending: NativePending[] | null, now: number): NativePending[] {
@@ -87,17 +122,18 @@ function plannedAlerts(task: Task, now: number): TaskAlert[] {
   const chemistry = task.title.toLowerCase() === 'study for chemistry';
   const planned: TaskAlert[] = [];
   const makeAlert = (kind: TaskAlert['kind'], dueAt: number, title: string, body: string) => ({
-    id: `insisto-task-${task.id}-v${task.revision}-${kind}`, taskId: task.id, revision: task.revision, kind, dueAt, title, body,
+    id: requestId(task, kind), taskId: task.id, revision: task.revision, kind, dueAt, title, body,
   });
   if (task.reminderAt > now) {
     planned.push(makeAlert('initial', task.reminderAt, task.title,
       chemistry ? 'Your chemistry exam is tomorrow.' : 'It’s time for your reminder.'));
   }
   const dueAt = followupAt(task);
-  if (task.followUp && dueAt > now) {
+  const body = followupBody(task);
+  if (task.followUp && dueAt > now && body !== undefined) {
     planned.push(makeAlert('followup', dueAt,
       chemistry ? 'Chemistry is still on your list' : `Still on your list: ${task.title}`,
-      task.firstStep ? `First step: ${task.firstStep}` : 'Open your task when you’re ready to start.'));
+      body));
   }
   return planned;
 }
@@ -108,6 +144,10 @@ function staleRequests(tasks: Map<string, Task>, pending: NativePending[], permi
   const seen = new Set<string>();
   return pending.filter(alert => {
     const task = tasks.get(alert.taskId);
+    // The checklist protocol handles the current follow-up, including permission and
+    // progress changes. Never cancel a current alert simply because its copy is old.
+    if (task?.checklist && task.completedAt === null && task.followUp && alert.kind === 'followup'
+      && alert.id === requestId(task, 'followup') && matchesSlot(task, alert)) return false;
     if (!task || !matches(task, alert) || permission === 'ask' || permission === 'settings' || alert.dueAt < now - 3000) return true;
     const slot = `${task.id}/${alert.kind}`;
     if (seen.has(slot)) return true;
@@ -121,6 +161,91 @@ function alertContentChanged(a: TaskDraft, b: TaskDraft) {
     a.followUp !== b.followUp || (a.followUp && a.shortTest !== b.shortTest);
 }
 
+// The ledger is write-ahead. A missing, previously armed request could already
+// have been delivered. Only a confirmed intentional suppression permits rearming.
+async function syncChecklistFollowup(
+  task: Task, queue: TaskQueue, permission: Permission, now: () => number,
+  progressOnly: boolean, setLedger: (ledger: ChecklistFollowup) => Promise<void>,
+): Promise<string | undefined> {
+  const id = requestId(task, 'followup');
+  const dueAt = followupAt(task);
+  const ledger = task.checklistFollowup;
+  let state = ledger?.id === id && ledger.dueAt === dueAt ? ledger.state
+    : task.requestIds.includes(id) ? 'armed' as const : undefined;
+  async function remember(next: ChecklistFollowup['state']) {
+    if (state !== next) {
+      await setLedger({id, dueAt, state: next});
+      state = next;
+    }
+  }
+  const read = async () => (await queue.pending()).find(row => row.id === id && row.kind === 'followup' && matchesSlot(task, row));
+  const hasTime = () => dueAt - now() > FOLLOWUP_GUARD_MS;
+  const ambiguous = 'Progress saved. The follow-up may already have fired; its delivery is unverified.';
+  const body = followupBody(task);
+  let current = await read();
+  if (!hasTime()) {
+    if (dueAt <= now()) {
+      if (state !== 'closed') await remember('closed');
+      return progressOnly ? ambiguous : undefined;
+    }
+    // Let iOS finish any in-flight delivery; suppressing and unchecking must
+    // respect the same deadline guard as a wording change.
+    return progressOnly || (current && current.body !== body) ? ambiguous : undefined;
+  }
+  if (!body || permission === 'settings' || permission === 'ask') {
+    if (!current) {
+      if (state === 'armed') {
+        await remember('closed');
+      }
+      if (state === 'closed' && progressOnly) return ambiguous;
+      return;
+    }
+    // A crash after removal but before its verification must not grant rearming.
+    await remember('closed');
+    if (!(await read()) || !hasTime()) return ambiguous;
+    try { await queue.cancel(id); } catch { /* Inspect actual OS state below. */ }
+    if (await read()) {
+      await new Promise<void>(resolve => setTimeout(resolve, 120));
+      if (await read()) return 'The follow-up is still pending. Retry to finish clearing it.';
+    }
+    if (hasTime()) await remember('suppressed');
+    else return ambiguous;
+    return;
+  }
+  if (permission === 'unknown') return;
+  if (current && current.body === body) {
+    await remember('armed');
+    return;
+  }
+  if (!current && (state === 'armed' || state === 'closed')) {
+    await remember('closed');
+    return ambiguous;
+  }
+  if (!hasTime()) return ambiguous;
+
+  // Use add-with-the-same-identifier for a copy-only replacement. Mark the call
+  // as potentially submitted before crossing the storage/native boundary.
+  const replacing = !!current;
+  await remember('armed');
+  current = await read();
+  if (replacing && !current) {
+    await remember('closed');
+    return ambiguous;
+  }
+  if (current?.body === body) return;
+  if (!hasTime()) return ambiguous;
+  const alert = plannedAlerts(task, now()).find(plan => plan.kind === 'followup');
+  if (!alert) return ambiguous;
+  try { await queue.schedule(alert); } catch { /* A bridge error can follow a successful add. */ }
+  const observed = await read();
+  if (!hasTime()) return ambiguous;
+  if (!observed) {
+    await remember('closed');
+    return 'Follow-up absent after scheduling. Its delivery is uncertain; no second request was queued.';
+  }
+  if (observed.body !== body) return 'The queued follow-up still has different text. Retry while its original time is ahead.';
+}
+
 export function createTaskEngine(deps: Dependencies) {
   const now = deps.now ?? Date.now;
   let tail: Promise<unknown> = Promise.resolve();
@@ -132,13 +257,13 @@ export function createTaskEngine(deps: Dependencies) {
     return next;
   }
 
-  async function reconcile(tasks: Task[], selectedId?: string): Promise<Snapshot> {
+  async function reconcile(tasks: Task[], selectedId?: string, progressOnly = false): Promise<Snapshot> {
     const issues = selectedId ? {...previousIssues} : Object.create(null) as Record<string,string>;
     delete issues['*'];
     if (selectedId) delete issues[selectedId];
     const selected = selectedId ? tasks.filter(task => task.id === selectedId) : tasks;
     const byId = new Map(selected.map(task => [task.id, task]));
-    const inScope = (alert: NativePending) => !selectedId || alert.taskId === selectedId;
+    const inScope = (alert: NativePending) => (!selectedId || alert.taskId === selectedId) && (!progressOnly || alert.kind === 'followup');
     const problem = (id: string, message: string) => {
       issues[id] = issues[id] ? `${issues[id]} ${message}` : message;
     };
@@ -168,6 +293,7 @@ export function createTaskEngine(deps: Dependencies) {
         for (const task of selected) {
           if (blocked.has(task.id)) continue;
           for (const alert of plannedAlerts(task, now())) {
+            if (progressOnly || (task.checklist && alert.kind === 'followup')) continue;
             if (alert.dueAt <= now() || pending.some(item => item.kind === alert.kind && matches(task, item))) continue;
             attempted = true;
             try {
@@ -178,6 +304,20 @@ export function createTaskEngine(deps: Dependencies) {
           }
         }
       }
+      for (const task of selected) {
+        if (!task.checklist || task.completedAt !== null || !task.followUp || blocked.has(task.id)) continue;
+        attempted = true;
+        try {
+          const issue = await syncChecklistFollowup(task, deps.queue, permission, now, progressOnly, async checklistFollowup => {
+            const updated = tasks.map(row => row.id === task.id ? {...row, checklistFollowup} : row);
+            await deps.write(updated);
+            tasks = updated;
+          });
+          if (issue) problem(task.id, issue);
+        } catch {
+          problem(task.id, 'Progress is saved. Follow-up changes could not be verified. Retry to check the queue.');
+        }
+      }
       if (attempted) pending = await deps.queue.pending();
       const remaining = staleRequests(byId, pending.filter(inScope), permission, now());
       for (const id of new Set(remaining.map(alert => alert.taskId))) {
@@ -185,7 +325,8 @@ export function createTaskEngine(deps: Dependencies) {
       }
       if (permission === 'allowed') {
         for (const task of selected) {
-          const missing = plannedAlerts(task, now()).filter(plan => !pending!.some(item => item.kind === plan.kind && matches(task, item)));
+          const missing = plannedAlerts(task, now()).filter(plan => (!progressOnly || plan.kind === 'followup') &&
+            !pending!.some(item => item.kind === plan.kind && matches(task, item)));
           if (missing.length && !issues[task.id]) {
             problem(task.id, `Couldn’t confirm the ${missing.map(alert => alert.kind === 'initial' ? 'reminder' : 'follow-up').join(' and ')}. Retry scheduling.`);
           }
@@ -231,14 +372,47 @@ export function createTaskEngine(deps: Dependencies) {
       const validation = validateDraft(draft, existing, timestamp);
       if (validation) throw new Error(validation);
       const clean = {...draft, title: draft.title.trim(), firstStep: draft.firstStep.trim(), reminderAt: Math.ceil(draft.reminderAt / 1000) * 1000};
+      // An open editor may hold older checkmarks than the live task. Only the
+      // step command changes progress, and only explicit creation installs steps.
+      const checklist = existing ? existing.checklist : draft.checklist;
+      delete clean.checklist;
       const saved: Task = {
         ...clean, id: existing?.id ?? deps.newId(),
         revision: existing ? existing.revision + Number(alertContentChanged(clean, existing)) : 1,
         createdAt: existing?.createdAt ?? timestamp, completedAt: null, requestIds: existing?.requestIds ?? [],
+        ...(checklist && {checklist: checklist.map(step => ({...step}))}),
       };
+      if (existing?.checklistFollowup && existing.revision === saved.revision) {
+        saved.checklistFollowup = existing.checklistFollowup;
+      } else if (existing?.checklistFollowup && checklist && followupAt(existing) === followupAt(saved)) {
+        // A title-only edit never authorizes replaying a disappeared request.
+        const old = existing.checklistFollowup;
+        let state = old.state;
+        if (state === 'armed') {
+          state = 'closed';
+          try {
+            const pending = await deps.queue.pending();
+            if (pending.some(row => row.id === old.id && row.kind === 'followup' && matchesSlot(existing, row))) state = 'suppressed';
+          } catch { /* Save the edit; an unverifiable old request cannot authorize replay. */ }
+        }
+        saved.checklistFollowup = {id: requestId(saved, 'followup'), dueAt: followupAt(saved), state};
+      }
       const updated = existing ? tasks.map(task => task.id === saved.id ? saved : task) : [...tasks, saved];
       await deps.write(updated);
       return reconcile(updated, saved.id);
+    }),
+    setStepChecked: (id: string, stepId: string, checked: boolean) => serial(async () => {
+      const tasks = await deps.read();
+      const task = tasks.find(item => item.id === id);
+      if (!task) throw new Error('This task is no longer available.');
+      if (task.completedAt !== null) throw new Error('This task is already completed.');
+      const step = task.checklist?.find(item => item.id === stepId);
+      if (!step || !task.checklist) throw new Error('This step is no longer available.');
+      if (step.checked === checked) return reconcile(tasks, id, true);
+      const checklist = task.checklist.map(item => item.id === stepId ? {...item, checked} : item);
+      const updated = tasks.map(item => item.id === id ? {...item, checklist} : item);
+      await deps.write(updated);
+      return reconcile(updated, id, true);
     }),
     complete: (id: string) => serial(async () => {
       const tasks = await deps.read();

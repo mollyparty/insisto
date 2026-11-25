@@ -15,6 +15,22 @@ function hasText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+function isChecklist(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  for (const step of value) {
+    if (!isObject(step) || !hasText(step.id) || ids.has(step.id)
+      || !hasText(step.text) || typeof step.checked !== 'boolean') return false;
+    ids.add(step.id);
+  }
+  return true;
+}
+
+function isFollowupRecord(value: unknown): boolean {
+  return isObject(value) && hasText(value.id) && isTimestamp(value.dueAt)
+    && (value.state === 'armed' || value.state === 'suppressed' || value.state === 'closed');
+}
+
 function isTask(row: unknown): row is Task {
   return isObject(row)
     && hasText(row.id) && row.id !== '*' && !(row.id in Object.prototype)
@@ -24,7 +40,9 @@ function isTask(row: unknown): row is Task {
     && isTimestamp(row.reminderAt) && isTimestamp(row.createdAt)
     && (row.completedAt === null || isTimestamp(row.completedAt))
     && typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 0
-    && Array.isArray(row.requestIds) && row.requestIds.every(hasText);
+    && Array.isArray(row.requestIds) && row.requestIds.every(hasText)
+    && (row.checklist === undefined || isChecklist(row.checklist))
+    && (row.checklistFollowup === undefined || isFollowupRecord(row.checklistFollowup));
 }
 
 /** A read failure must never look like a new, empty store to the reconciler. */

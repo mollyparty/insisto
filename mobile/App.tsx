@@ -31,7 +31,6 @@ function Insisto() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const [checkedAt, setCheckedAt] = useState(Date.now);
   const [recentlyCompletedId, setRecentlyCompletedId] = useState<string>();
   const current = useRef<Snapshot | null>(null);
   const pendingTap = useRef<Tap | null>(null);
@@ -39,6 +38,7 @@ function Insisto() {
   const mutationBusy = useRef(false);
   const refreshing = useRef<Promise<void> | null>(null);
   const active = useRef(true);
+  const inspectingQueue = useRef(false);
 
   const openTap = useCallback(() => {
     const tap = pendingTap.current;
@@ -46,6 +46,7 @@ function Insisto() {
     const task = current.current.tasks.find(item => item.id === tap.taskId);
     pendingTap.current = null;
     handledTap.current = tap.key;
+    inspectingQueue.current = false;
     if (task) {
       setRoute({ name: 'detail', id: task.id });
       setNotice(task.completedAt !== null ? 'You already completed this task.' : '');
@@ -64,13 +65,14 @@ function Insisto() {
     current.current = next;
     setSnapshot(next);
     const time = Date.now();
-    setCheckedAt(time);
     setNow(time);
     setLoadError('');
     openTap();
   }, [openTap]);
 
   const refresh = useCallback((): Promise<void> => {
+    // Lifecycle and retry timers must not repair the evidence while it is being inspected.
+    if (inspectingQueue.current) return Promise.resolve();
     if (refreshing.current) return refreshing.current;
     const work = engine.refresh().then(showSnapshot).catch((error: unknown) => {
       if (!active.current) return;
@@ -133,13 +135,23 @@ function Insisto() {
   }, [issueSignature, refresh]);
 
   function navigate(target: Route) {
+    inspectingQueue.current = target.name === 'queue';
     setNotice('');
     setRecentlyCompletedId(undefined);
     setRoute(target);
   }
 
+  async function openQueue() {
+    if (mutationBusy.current) return;
+    inspectingQueue.current = true;
+    // Let a repair that started on Today finish before the inspector takes its first reading.
+    await refreshing.current;
+    if (active.current && inspectingQueue.current) navigate({ name: 'queue' });
+  }
+
   async function action(operation: () => Promise<void>) {
     if (mutationBusy.current) return;
+    inspectingQueue.current = false;
     mutationBusy.current = true;
     setBusy(true);
     try {
@@ -171,6 +183,13 @@ function Insisto() {
     }).catch(error => setNotice('Could not save completion. ' + problem(error)));
   }
 
+  function checkStep(taskId: string, stepId: string, checked: boolean) {
+    void action(async () => {
+      setNotice('');
+      showSnapshot(await engine.setStepChecked(taskId, stepId, checked));
+    }).catch(error => setNotice('Could not save checklist progress. ' + problem(error)));
+  }
+
   function permission() {
     void action(async () => {
       await requestTaskPermission();
@@ -200,8 +219,7 @@ function Insisto() {
   } else if (route.name === 'diagnostics') {
     screen = <Diagnostics onBack={() => { navigate(today); void refresh(); }} />;
   } else if (route.name === 'queue') {
-    screen = <TaskQueueStatus snapshot={snapshot} checkedAt={checkedAt} onBack={() => navigate(today)}
-      onRefresh={() => { void refresh(); }} />;
+    screen = <TaskQueueStatus tasks={snapshot.tasks} onBack={() => navigate(today)} />;
   } else if (route.name === 'permission') {
     screen = <ScrollView contentContainerStyle={s.permission}>
       <Text style={s.kicker}>TASK SAVED</Text>
@@ -221,9 +239,10 @@ function Insisto() {
     const task = route.name === 'detail' ? snapshot.tasks.find(item => item.id === route.id) : undefined;
     screen = task ?
       <DetailScreen {...shared} snapshot={snapshot} task={task} onBack={() => navigate(today)}
+        onStepChecked={(id, checked) => checkStep(task.id, id, checked)}
         onEdit={() => navigate({ name: 'edit', id: task.id })} onDone={() => done(task.id)} /> :
       <TodayScreen {...shared} snapshot={snapshot} recentlyCompletedId={recentlyCompletedId} onAdd={() => navigate({ name: 'edit' })}
-        onQueue={() => { navigate({ name: 'queue' }); void refresh(); }}
+        onQueue={() => { void openQueue(); }}
         onOpen={id => navigate({ name: 'detail', id })} onDiagnostics={() => navigate({ name: 'diagnostics' })} />;
   }
   return <SafeAreaView style={s.page}><StatusBar barStyle="dark-content" />{screen}</SafeAreaView>;

@@ -51,17 +51,21 @@ export function readTaskTap(response: Notifications.NotificationResponse | null)
   return { taskId: alert.taskId, key: JSON.stringify([alert.id, alert.revision, alert.kind, response.notification.date]) };
 }
 
+/** Read exactly what iOS currently has pending for production tasks. */
+export async function inspectTaskQueue(): Promise<NativePending[]> {
+  const requests = await Notifications.getAllScheduledNotificationsAsync();
+  const result: NativePending[] = [];
+  for (const request of requests) {
+    if (request.content.data?.owner !== OWNER || !request.identifier) continue;
+    // Keep the identifier of malformed owned requests so the engine can remove them.
+    const pending = taskAlert(request) ?? { id: request.identifier, taskId: '', revision: 0, kind: 'initial', dueAt: 0 };
+    result.push({ ...pending, body: request.content.body ?? undefined });
+  }
+  return result;
+}
+
 const queue: TaskQueue = {
-  async pending() {
-    const requests = await Notifications.getAllScheduledNotificationsAsync();
-    const result: NativePending[] = [];
-    for (const request of requests) {
-      if (request.content.data?.owner !== OWNER || !request.identifier) continue;
-      // An owned but malformed request still needs cleanup on startup.
-      result.push(taskAlert(request) ?? { id: request.identifier, taskId: '', revision: 0, kind: 'initial', dueAt: 0 });
-    }
-    return result;
-  },
+  pending: inspectTaskQueue,
   schedule(alert) {
     const { taskId, kind, dueAt, revision } = alert;
     return scheduleLocalAlert(alert.id, dueAt, alert.title, alert.body, { owner: OWNER, taskId, kind, dueAt, revision });

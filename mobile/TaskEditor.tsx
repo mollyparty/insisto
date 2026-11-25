@@ -1,8 +1,8 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
-  DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, followupAt, validateDraft,
+  DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, followupAt, freshChemistryChecklist, validateDraft,
   type Task, type TaskDraft,
 } from './taskEngine';
 import { Button, colors } from './ui';
@@ -54,7 +54,7 @@ function Setting({ label, description, value, onChange, disabled }: {
 export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
   const [draft, setDraft] = useState<TaskDraft>(() => task ? {
     title: task.title, reminderAt: task.reminderAt, important: task.important, followUp: task.followUp,
-    firstStep: task.firstStep, shortTest: task.shortTest,
+    firstStep: task.firstStep, shortTest: task.shortTest, checklist: task.checklist,
   } : newDraft());
   const [startsOnSave, setStartsOnSave] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -73,6 +73,26 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
   function change<K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) {
     setError(null);
     setDraft(previous => ({ ...previous, [key]: value }));
+  }
+
+  function chooseChemistry() {
+    if (task || draft.checklist?.length || locked) return;
+    const apply = () => {
+      setError(null);
+      setDraft(previous => ({
+        ...previous, title: 'Study for chemistry', firstStep: '', checklist: freshChemistryChecklist(),
+      }));
+      Keyboard.dismiss();
+    };
+    if ((draft.title.trim() && draft.title.trim() !== 'Study for chemistry') || draft.firstStep.trim()) {
+      Alert.alert(
+        'Use Chemistry checklist?',
+        'Replace the task name and first step with the chemistry template? Your reminder settings will be kept.',
+        [{ text: 'Keep my draft', style: 'cancel' }, { text: 'Use checklist', onPress: apply }],
+      );
+    } else {
+      apply();
+    }
   }
 
   function openPicker(mode: Picker) {
@@ -136,6 +156,7 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
         <View style={styles.cancel}><Button title="Cancel" variant="link" disabled={locked} onPress={onCancel} /></View>
         <Text accessibilityRole="header" style={styles.heading}>{task ? 'Edit task' : 'Add task'}</Text>
       </View>
+      {!task && !draft.checklist?.length && <Button title="Use Chemistry checklist" variant="secondary" disabled={locked} onPress={chooseChemistry} />}
       <View style={styles.field}>
         <Text style={styles.label}>Task name</Text>
         <TextInput ref={titleInput} accessibilityLabel="Task name" autoCapitalize="sentences" editable={!locked}
@@ -187,13 +208,20 @@ export function TaskEditor({ task, onSave, onCancel, busy }: Props) {
             : `Follow-up · ${dateLabel(next)} · ${timeLabel(next, draft.shortTest)}`}</Text>
         )}
       </View>
-      <View style={styles.field}>
+      {draft.checklist?.length ? (
+        <View style={styles.field}>
+          <Text accessibilityRole="header" style={styles.label}>Chemistry checklist</Text>
+          {draft.checklist.map((step, index) => (
+            <Text key={step.id} style={styles.step}>{index + 1}. {step.text}{step.checked ? ' · Checked' : ''}</Text>
+          ))}
+        </View>
+      ) : (<View style={styles.field}>
         <Text style={styles.label}>First step <Text style={styles.hint}>· optional</Text></Text>
         <TextInput accessibilityLabel="First step, optional" editable={!locked} placeholder="Review chapter 4 notes"
           placeholderTextColor={colors.muted} selectionColor={colors.accent} value={draft.firstStep}
           onChangeText={text => change('firstStep', text)} style={styles.input} multiline
           submitBehavior="blurAndSubmit" returnKeyType="done" />
-      </View>
+      </View>)}
       <View style={styles.testing}>
         <Setting label="Short test timing" description={`Test on your phone with a ${delaySec}s first reminder and a follow-up ${TEST_FOLLOWUP_MS / 1000}s later when enabled.`}
           value={draft.shortTest} disabled={locked} onChange={value => {
@@ -219,6 +247,7 @@ const styles = StyleSheet.create({
   cancel: { alignSelf: 'flex-start' },
   heading: { color: colors.ink, fontSize: 32, fontWeight: '700' },
   field: { gap: 8 },
+  step: { fontSize: 16, color: colors.ink },
   label: { color: colors.ink, fontSize: 17, fontWeight: '600' },
   hint: { color: colors.muted, fontSize: 15, fontWeight: '400' },
   input: { minHeight: 50, paddingVertical: 12, paddingHorizontal: 14, fontSize: 17, color: colors.ink,

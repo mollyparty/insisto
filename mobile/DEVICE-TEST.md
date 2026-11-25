@@ -1,8 +1,19 @@
-# Insisto · Milestone 2 iPhone check
+# Insisto iPhone checks
 
 **Milestone 1 passed on Claudio’s report.** Both diagnostic alerts reached his locked iPhone 14 Pro. After the first alert in the cancellation run, he canceled the follow-up and it did not appear. The reported device setup was iOS 27.0 and Expo Go 58.0.5. Actual arrival times, Focus state and other settings were unspecified.
 
-**Milestone 2 device status is unverified.** Use real tasks from Today. The earlier notification harness is under **More options → Notification diagnostics**. Its **Reset test** clears only its own pending requests.
+**Original task workflow:** Claudio subsequently reported passing both headline delivery/routing and early-completion runs twice on the locked iPhone. Other checks below retain their individual evidence requirements. The earlier notification harness is under **More options → Notification diagnostics**. Its **Reset test** clears only its own pending requests.
+
+## Revised Milestone 1 · Chemistry checklist
+
+**Device status: unverified.** These runs use new template tasks. Existing chemistry tasks keep their original behavior.
+
+1. Open **Today → Add task → Use Chemistry checklist**. Enable **Follow up if still open** and **Short test timing**, then **Save reminder**. Use a fresh task for each run. The first reminder is due about 30 seconds after Save. The original follow-up is due about 90 seconds after Save.
+2. Open **More options → Scheduled requests**. Find the Chemistry follow-up whose body is **Next: Review chapter 4 notes**. Screenshot its task ID, request ID, and **Due UTC**, then go Home and lock. Keep enough time for this initial inspection.
+3. **Run A.** Tap the first alert from the locked phone. In that task's detail, check **Review chapter 4 notes**. Go back to Today and inspect Scheduled requests. Exactly one follow-up for that task should read **Next: Do five practice problems**, with the original request ID and identical Due UTC. Relock before that time. Record when the follow-up actually appeared and whether it appeared once. Tap it and verify the same task shows chapter 4 checked and the other two steps unchecked. Mark it done after recording the result.
+4. **Run B.** First create an ordinary task, e.g. **Pack bag**, with a normal reminder several minutes ahead. Record its request IDs. Repeat steps 1–3 with fresh Chemistry up through the queue check. Return to the new Chemistry detail and tap **Mark done** before its recorded Due UTC. Verify completion on Today. Inspect the queue again: that task has no pending requests; Pack bag retains its original IDs and due times. Relock before the Chemistry deadline and observe until at least **15 seconds past it**.
+
+Report the before/after IDs, exact bodies and Due UTC (screenshots work), first-alert tap destination, Run A arrival time/count and saved progress, and Run B cancellation/quiet window and unrelated-task result. If a request vanishes near its due time, the update cannot be confirmed, or the phone was unlocked at the deadline, mark that attempt unverified and repeat with a fresh task. **Refresh requests** reads iOS state. **Retry reminders** is a separate action; record the first observation before using it.
 
 ## Open the app
 
