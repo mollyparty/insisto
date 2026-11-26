@@ -28,7 +28,13 @@ Today should offer **Add task**. For timed checks, note your Focus, Scheduled Su
 
 ## Editable Math checklist
 
-**Device status: unverified.** Use a fresh Chemistry task and Math task for each run. Complete each pair individually after recording its result. If you give a Math task a run-specific title, do so before recording its original schedule.
+**Claudio’s iPhone 14 Pro results for Math commit `63fc444`**
+
+- **Run A passed.** Checking off **Review class notes** changed the follow-up to **Next: Solve five practice problems** with the same request ID and scheduled time. It appeared once and opened the same Math task with progress intact. Chemistry’s reminders were unaffected.
+- **Run B passed.** **Mark done** cleared the Math requests before the deadline. The phone showed no Math follow-up during the observation window. The Chemistry reminder stayed queued.
+- **Run C is partially verified.** Claudio saw the edited follow-up in the queue with the same request ID. Exact Due UTC equality, lock-screen delivery of the edited wording, and tap routing still need confirmation.
+
+Use a fresh Chemistry task and Math task for each run. Complete each pair individually after recording its result. If you give a Math task a run-specific title, do so before recording its original schedule.
 
 1. Connect the iPhone 14 Pro and laptop to the same Wi-Fi. Start Metro as described above, scan its QR code, and enable notifications in Insisto. Record iOS, Expo Go, Focus, Scheduled Summary, Lock Screen alerts, and preview visibility.
 2. In **Today → Add task → Use Chemistry checklist**, turn **Follow up if still open** on and **Short test timing** off. Use **Time → Done choosing** to set the first alert at least 15 minutes ahead (45 minutes ahead for the normal-timing fallback). Save. Make sure both Chemistry alerts fall after the entire Math observation window.
