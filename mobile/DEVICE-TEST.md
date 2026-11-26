@@ -1,5 +1,13 @@
 # Insisto iPhone checks
 
+## Today header and card retest
+
+Use the QR code from the Insisto `mobile` Metro server. Reload that project in Expo Go once to check first paint. For subsequent checks, leave it running and navigate normally.
+
+1. On first launch, look for the complete blue symbol on the left and the Insisto wordmark on the right. Check for a missing symbol, clipping, a white rectangle, or a delay between the two pieces. With VoiceOver on, the mark should have one name, “Insisto.”
+2. From Today, visit **Add task → Cancel**, **an open task → Back to Today**, and **More options → Archived Tasks → Back to Today**. Repeat the circuit three times. Try a scroll or a tap as soon as Today appears on each return. Record which route, if any, delays the artwork or ignores input.
+3. Open **Add task**, enter **Study for chemistry**, focus **New step**, and tap a suggestion. Save with **Important** enabled and a future reminder. Compare its open Today card and open Task Detail card with the cobalt **Add task** button. Ordinary tasks should still appear as rows. With three completed disposable tasks, the most recent completion may have onyx emphasis below the open tasks. The other completed rows should remain quiet. Check that a completed row still opens with a tap and reveals **Archive** on swipe.
+
 ## Saturday Chemistry demo
 
 Start Metro from the repository root with `cd mobile` and `npm.cmd start -- --port 8081`. Connect both devices to the same Wi-Fi, scan the terminal QR code with Camera, and open Expo Go. Enable notifications before timing either run. Record Focus, Scheduled Summary, preview and Lock Screen settings.

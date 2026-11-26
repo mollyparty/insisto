@@ -57,7 +57,7 @@ export function CompletedTaskActions({ children, id, title, featured, busy, open
     <View style={[s.clip, featured && s.rounded]}>
       <View pointerEvents={open ? 'auto' : 'none'} accessibilityElementsHidden={!open}
         importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
-        style={[s.shelf, { width: actionWidth }, featured && s.featuredShelf]}>
+        style={[s.shelf, { width: actionWidth }]}>
         <Pressable accessibilityRole="button" accessibilityLabel={`Archive ${title}`}
           disabled={busy || !open} accessibilityState={{ disabled: busy || !open }}
           onPress={() => onArchive(id)} style={({ pressed }) => [s.archive, pressed && s.pressed]}>
@@ -81,11 +81,10 @@ const s = StyleSheet.create({
   clip: { overflow: 'hidden' },
   rounded: { borderRadius: 20 },
   shelf: { position: 'absolute', right: 0, top: 0, bottom: 0, backgroundColor: colors.accent },
-  featuredShelf: { backgroundColor: colors.ink },
   archive: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 6 },
   archiveText: { color: colors.paper, fontSize: 16, fontWeight: '700', textAlign: 'center' },
   foreground: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  featured: { backgroundColor: colors.accent, paddingHorizontal: 21 },
+  featured: { backgroundColor: colors.ink, paddingHorizontal: 21 },
   ordinary: { backgroundColor: colors.paper, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   content: { flex: 1 },
   toggle: { minHeight: 44, minWidth: 44, flexShrink: 1, maxWidth: '38%', justifyContent: 'center', alignItems: 'center' },

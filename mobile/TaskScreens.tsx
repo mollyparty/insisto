@@ -93,7 +93,7 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = fals
         if (done && !busy && event.nativeEvent.actionName === 'archive') onArchive(task.id);
       }}
       style={({ pressed }) => [done ? (featured ? s.featuredBody : s.completedBody) :
-        standout ? [s.priorityCard, s.cobalt] : s.row, pressed && s.pressed]}>
+        standout ? s.priorityCard : s.row, pressed && s.pressed]}>
       <Text style={[s.status, standout && s.onDark]}>{state}{daySuffix}</Text>
       <Text style={[standout ? s.priorityTitle : s.rowTitle, standout && s.onDark]}>{task.title}</Text>
       {actual.map(alert => (
@@ -173,7 +173,6 @@ export function TodayScreen({
             placeholderTextColor={colors.muted} style={s.search}
           />
         )}
-        {recent && row(recent)}
         {open.length > 0 && <PermissionNotice permission={snapshot.permission} onPermission={onPermission} busy={busy} />}
         {!tasks.length && !query && (
           <View style={s.empty}>
@@ -203,9 +202,10 @@ export function TodayScreen({
             {otherDays.map(row)}
           </View>
         )}
-        {completed.length > 0 && (
+        {(recent || completed.length > 0) && (
           <View>
             <Text accessibilityRole="header" style={s.groupTitle}>Completed</Text>
+            {recent && row(recent)}
             {completed.map(row)}
           </View>
         )}
@@ -262,7 +262,7 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
           {!done && <Button title="Edit task" variant="link" onPress={onEdit} disabled={busy} />}
         </View>
         <Text accessibilityRole="header" style={styles.title}>Task detail</Text>
-        <View style={s.priorityCard}>
+        <View style={[s.priorityCard, done && s.completedCard]}>
           <Text style={[s.status, s.onDark]}>{done ? 'Completed' : task.important ? 'Important · Open' : 'Open'}</Text>
           <Text style={[s.priorityTitle, s.onDark]}>{task.title}</Text>
         </View>
@@ -334,8 +334,8 @@ const s = StyleSheet.create({
   },
   empty: { gap: 8, marginTop: 22 },
   priorityGroup: { gap: 12 },
-  priorityCard: { backgroundColor: colors.ink, borderRadius: 20, padding: 21, gap: 8 },
-  cobalt: { backgroundColor: colors.accent },
+  priorityCard: { backgroundColor: colors.accent, borderRadius: 20, padding: 21, gap: 8 },
+  completedCard: { backgroundColor: colors.ink },
   featuredBody: { minHeight: 56, paddingVertical: 21, gap: 8 },
   completedBody: { minHeight: 56, paddingVertical: 14, gap: 4 },
   priorityTitle: { color: colors.ink, fontSize: 29, fontWeight: '700', letterSpacing: -0.4 },
