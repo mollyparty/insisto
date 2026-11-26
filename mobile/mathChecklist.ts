@@ -17,22 +17,27 @@ export function hasMathStepIds<T extends { id: string }>(steps: readonly T[] | u
 type Change<T> = { before: T; after: T };
 type Timing = Pick<TaskDraft, 'reminderAt' | 'shortTest'>;
 
-export type MathEditPatch = {
+export type ChecklistEditPatch = {
+  template?: 'composed';
   title?: Change<string>;
   important?: Change<boolean>;
   followUp?: Change<boolean>;
   timing?: Change<Timing>;
   labels: (Change<string> & { id: string })[];
+  appended?: Pick<ChecklistStep, 'id' | 'text'>[];
 };
+export type MathEditPatch = ChecklistEditPatch;
 
 function sameTiming(a: Timing, b: Timing) {
   return a.reminderAt === b.reminderAt && a.shortTest === b.shortTest;
 }
 
-export function createMathEditPatch(opening: TaskDraft, intended: TaskDraft): MathEditPatch {
-  const patch: MathEditPatch = { labels: [] };
-  if (opening.checklistTemplate !== 'math' || intended.checklistTemplate !== 'math' ||
-      !hasMathStepIds(opening.checklist) || !hasMathStepIds(intended.checklist)) {
+export function createChecklistEditPatch(opening: TaskDraft, intended: TaskDraft): ChecklistEditPatch {
+  const composed = opening.checklistTemplate === 'composed';
+  const patch: ChecklistEditPatch = composed ? { template: 'composed', labels: [] } : { labels: [] };
+  if (!opening.checklist || !intended.checklist || opening.checklistTemplate !== intended.checklistTemplate ||
+      (!composed && (opening.checklistTemplate !== 'math' || !hasMathStepIds(opening.checklist) || !hasMathStepIds(intended.checklist))) ||
+      opening.checklist.some((step, i) => step.id !== intended.checklist?.[i]?.id)) {
     throw new Error('The checklist changed. Copy your edits and reopen the task.');
   }
   const title = intended.title.trim();
@@ -44,12 +49,17 @@ export function createMathEditPatch(opening: TaskDraft, intended: TaskDraft): Ma
   if (!sameTiming(before, after)) patch.timing = { before, after };
 
   for (const [i, step] of intended.checklist.entries()) {
-    const original = opening.checklist[i].text.trim();
     const text = step.text.trim();
-    if (original !== text) patch.labels.push({ id: step.id, before: original, after: text });
+    const original = opening.checklist[i];
+    if (!original) {
+      (patch.appended ??= []).push({ id: step.id, text });
+    } else if (original.text.trim() !== text) {
+      patch.labels.push({ id: step.id, before: original.text.trim(), after: text });
+    }
   }
   return patch;
 }
+export const createMathEditPatch = createChecklistEditPatch;
 
 function mergedValue<T>(saved: T, change: Change<T> | undefined, field: string): T {
   if (!change || saved === change.after) return saved;
@@ -60,9 +70,9 @@ function mergedValue<T>(saved: T, change: Change<T> | undefined, field: string):
 }
 
 // Called inside the engine's serial operation. Keep all checks in memory until the whole edit succeeds.
-export function mergeMathEdit(saved: Task, patch: MathEditPatch): Task {
-  if (saved.checklistTemplate !== 'math' || !saved.checklist) {
-    throw new Error('The Math checklist is no longer available. Copy your edits and reopen the task.');
+export function mergeChecklistEdit(saved: Task, patch: ChecklistEditPatch): Task {
+  if (saved.checklistTemplate !== (patch.template ?? 'math') || !saved.checklist) {
+    throw new Error('This checklist is no longer available. Copy your edits and reopen the task.');
   }
   const title = mergedValue(saved.title, patch.title, 'The task name');
   const important = mergedValue(saved.important, patch.important, 'Importance');
@@ -76,7 +86,9 @@ export function mergeMathEdit(saved: Task, patch: MathEditPatch): Task {
   }
 
   let checklist = saved.checklist;
-  if (!hasMathStepIds(checklist)) throw new Error('The checklist changed. Copy your edits and reopen the task.');
+  if (saved.checklistTemplate === 'math' && (!hasMathStepIds(checklist) || patch.appended?.length)) {
+    throw new Error('The checklist changed. Copy your edits and reopen the task.');
+  }
   const seen = new Set<string>();
   for (const change of patch.labels) {
     const index = checklist.findIndex(step => step.id === change.id);
@@ -90,6 +102,18 @@ export function mergeMathEdit(saved: Task, patch: MathEditPatch): Task {
     if (text !== step.text) {
       if (checklist === saved.checklist) checklist = [...checklist];
       checklist[index] = { ...step, text };
+    }
+  }
+  for (const step of patch.appended ?? []) {
+    const text = step.text.trim();
+    if (!step.id.trim() || !text || seen.has(step.id)) throw new Error('Each new step needs its own ID and text.');
+    seen.add(step.id);
+    const existing = checklist.find(item => item.id === step.id);
+    if (existing) {
+      if (existing.text !== text) throw new Error('A new step changed. Copy your edits and reopen the task.');
+    } else {
+      if (checklist === saved.checklist) checklist = [...checklist];
+      checklist.push({ id: step.id, text, checked: false });
     }
   }
   if (title === saved.title && important === saved.important && followUp === saved.followUp &&

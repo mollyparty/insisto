@@ -1,16 +1,18 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { randomUUID } from 'expo-crypto';
 import { useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
-  DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, createMathEditPatch, followupAt,
-  freshChemistryChecklist, freshMathChecklist, validateDraft, type MathEditPatch, type Task, type TaskDraft,
+  DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, createChecklistEditPatch, followupAt,
+  validateDraft, type ChecklistEditPatch, type ChecklistStep, type Task, type TaskDraft,
 } from './taskEngine';
 import { Button, colors } from './ui';
+import { StepComposer } from './StepComposer';
 
 type Props = {
   task?: Task;
   onSave: (draft: TaskDraft) => Promise<void>;
-  onSaveMathEdit: (patch: MathEditPatch) => Promise<void>;
+  onSaveChecklistEdit: (patch: ChecklistEditPatch) => Promise<void>;
   onCancel: () => void;
   busy: boolean;
 };
@@ -52,7 +54,13 @@ function Setting({ label, description, value, onChange, disabled }: {
   );
 }
 
-export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Props) {
+function appendStep(draft: TaskDraft, step: ChecklistStep): TaskDraft {
+  const rows = draft.checklist ?? [];
+  if (rows.some(row => row.id === step.id)) return draft;
+  return { ...draft, checklistTemplate: 'composed', checklist: [...rows, step] };
+}
+
+export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }: Props) {
   // App keys the editor by task ID. Refreshes must not move the starting point of an edit.
   const [opening] = useState<TaskDraft | undefined>(() => task && {
     title: task.title, reminderAt: task.reminderAt, important: task.important, followUp: task.followUp,
@@ -60,6 +68,7 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
     checklist: task.checklist?.map(step => ({ ...step })),
   });
   const [draft, setDraft] = useState<TaskDraft>(() => opening ?? newDraft());
+  const [entry, setEntry] = useState({ id: '', text: '' });
   const [startsOnSave, setStartsOnSave] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [error, setError] = useState<FormError | null>(null);
@@ -71,6 +80,7 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
   const stepOffsets = useRef(new Map<string, number>());
   const timeFieldY = useRef(0);
   const locked = busy || saving;
+  const canCompose = !opening || opening.checklistTemplate === 'composed';
   const relative = draft.shortTest && startsOnSave;
   const delaySec = TEST_INITIAL_MS / 1000;
   const offset = draft.shortTest ? TEST_FOLLOWUP_MS : DEFAULT_FOLLOWUP_MS;
@@ -81,27 +91,27 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
     setDraft(previous => ({ ...previous, [key]: value }));
   }
 
-  function chooseTemplate(subject: 'Chemistry' | 'Math') {
-    if (opening || draft.checklist?.length || locked) return;
-    const title = `Study for ${subject.toLowerCase()}`;
-    const apply = () => {
-      setError(null);
-      setDraft(previous => ({
-        ...previous, title, firstStep: '',
-        checklist: subject === 'Math' ? freshMathChecklist() : freshChemistryChecklist(),
-        checklistTemplate: subject === 'Math' ? 'math' : undefined,
-      }));
-      Keyboard.dismiss();
-    };
-    if ((draft.title.trim() && draft.title.trim() !== title) || draft.firstStep.trim()) {
-      Alert.alert(
-        `Use ${subject} checklist?`,
-        `Replace the task name and first step with the ${subject.toLowerCase()} template? Your reminder settings will be kept.`,
-        [{ text: 'Keep my draft', style: 'cancel' }, { text: 'Use checklist', onPress: apply }],
-      );
-    } else {
-      apply();
-    }
+  function changeEntry(text: string) {
+    setError(null);
+    setEntry({ id: entry.id || randomUUID(), text });
+  }
+
+  function addStep(step: ChecklistStep) {
+    if (locked || !canCompose || !step.text.trim()) return;
+    setDraft(previous => appendStep(previous, { ...step, text: step.text.trim() }));
+    setEntry({ id: '', text: '' });
+    setError(null);
+    AccessibilityInfo.announceForAccessibility(`Added ${step.text.trim()}.`);
+  }
+
+  function removeDraftStep(id: string) {
+    if (locked || opening?.checklist?.some(step => step.id === id)) return;
+    setDraft(previous => {
+      const rows = previous.checklist?.filter(step => step.id !== id);
+      return { ...previous, checklist: rows?.length ? rows : undefined,
+        checklistTemplate: rows?.length ? 'composed' : undefined };
+    });
+    setError(null);
   }
 
   function changeStep(id: string, text: string) {
@@ -131,11 +141,14 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
   async function save() {
     if (savingRef.current || busy) return;
     const now = Date.now();
+    // Saving includes the last typed line even when the student skips Add.
+    const intended = canCompose && entry.text.trim()
+      ? appendStep(draft, { id: entry.id, text: entry.text.trim(), checked: false }) : draft;
     const result = {
-      ...draft, title: draft.title.trim(), firstStep: draft.firstStep.trim(),
+      ...intended, title: intended.title.trim(), firstStep: intended.firstStep.trim(),
       reminderAt: relative ? Math.ceil((now + TEST_INITIAL_MS) / 1000) * 1000 : draft.reminderAt,
     };
-    if (result.checklistTemplate === 'math' && result.title && result.checklist) {
+    if (result.checklistTemplate && result.title && result.checklist) {
       const blank = result.checklist.findIndex(step => !step.text.trim());
       if (blank !== -1) {
         const id = result.checklist[blank].id;
@@ -148,7 +161,7 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
         return;
       }
     }
-    const problem = validateDraft(result, opening?.checklistTemplate === 'math' ? opening : task, now);
+    const problem = validateDraft(result, opening ?? task, now);
     if (problem) {
       const field = result.title ? 'time' : 'title';
       setError({ field, message: problem });
@@ -167,8 +180,8 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
     setError(null);
     Keyboard.dismiss();
     try {
-      if (opening?.checklistTemplate === 'math') {
-        await onSaveMathEdit(createMathEditPatch(opening, result));
+      if (opening?.checklistTemplate) {
+        await onSaveChecklistEdit(createChecklistEditPatch(opening, result));
       } else {
         await onSave(result);
       }
@@ -182,6 +195,39 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
     }
   }
 
+  function stepFields() {
+    const isMath = draft.checklistTemplate === 'math';
+    return draft.checklist?.map((step, index) => {
+      const label = `Step ${index + 1}`;
+      const removable = canCompose && !opening?.checklist?.some(original => original.id === step.id);
+      return (
+        <View key={step.id} style={styles.field}
+          onLayout={event => { stepOffsets.current.set(step.id, event.nativeEvent.layout.y); }}>
+          <Text style={styles.label}>{label}{step.checked ? ' · Checked' : ''}</Text>
+          <View style={styles.stepRow}>
+            <TextInput accessibilityLabel={isMath ? `Math step ${index + 1}` : label}
+              accessibilityHint={step.checked ? 'This step is checked.' : undefined}
+              ref={input => {
+                if (input) stepInputs.current.set(step.id, input);
+                else stepInputs.current.delete(step.id);
+              }}
+              multiline submitBehavior="blurAndSubmit" returnKeyType="done" editable={!locked}
+              style={[styles.input, styles.stepInput]} selectionColor={colors.accent} value={step.text}
+              onChangeText={text => changeStep(step.id, text)} />
+            {removable && <Pressable accessibilityRole="button" accessibilityLabel={`Remove step ${index + 1}`}
+              accessibilityState={{ disabled: locked }} disabled={locked}
+              style={({ pressed }) => [styles.removeStep, pressed && styles.pressed]}
+              onPress={() => removeDraftStep(step.id)}>
+              <Text style={styles.removeLabel}>Remove</Text>
+            </Pressable>}
+          </View>
+          {error?.field === 'step' && error.id === step.id &&
+            <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
+        </View>
+      );
+    });
+  }
+
   const next = followupAt(draft);
   return (
     <ScrollView ref={scroll} style={styles.page} contentContainerStyle={styles.content}
@@ -190,12 +236,6 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
         <View style={styles.cancel}><Button title="Cancel" variant="link" disabled={locked} onPress={onCancel} /></View>
         <Text accessibilityRole="header" style={styles.heading}>{opening ? 'Edit task' : 'Add task'}</Text>
       </View>
-      {!opening && !draft.checklist?.length && (
-        <View style={styles.field}>
-          <Button title="Use Chemistry checklist" variant="secondary" disabled={locked} onPress={() => chooseTemplate('Chemistry')} />
-          <Button title="Use Math checklist" variant="secondary" disabled={locked} onPress={() => chooseTemplate('Math')} />
-        </View>
-      )}
       <View style={styles.field}>
         <Text style={styles.label}>Task name</Text>
         <TextInput ref={titleInput} accessibilityLabel="Task name" autoCapitalize="sentences" editable={!locked}
@@ -204,6 +244,11 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
           style={styles.input} selectionColor={colors.accent} returnKeyType="done" />
         {error?.field === 'title' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
       </View>
+      {canCompose && <>
+        <StepComposer title={draft.title} steps={draft.checklist ?? []} value={entry.text} locked={locked}
+          onChange={changeEntry} onAdd={() => addStep({ ...entry, checked: false })} onSuggest={addStep} />
+        {stepFields()}
+      </>}
       <View style={styles.field} onLayout={event => { timeFieldY.current = event.nativeEvent.layout.y; }}>
         <Text style={styles.label}>First reminder</Text>
         {relative ? (
@@ -250,25 +295,9 @@ export function TaskEditor({ task, onSave, onSaveMathEdit, onCancel, busy }: Pro
       {draft.checklistTemplate === 'math' ? (
         <>
           <Text accessibilityRole="header" style={styles.label}>Math checklist</Text>
-          {draft.checklist?.map((step, index) => (
-            <View key={step.id} style={styles.field}
-              onLayout={event => { stepOffsets.current.set(step.id, event.nativeEvent.layout.y); }}>
-              <Text style={styles.label}>Step {index + 1}{step.checked ? ' · Checked' : ''}</Text>
-              <TextInput accessibilityLabel={`Math step ${index + 1}`}
-                accessibilityHint={step.checked ? 'This step is checked.' : undefined}
-                ref={input => {
-                  if (input) stepInputs.current.set(step.id, input);
-                  else stepInputs.current.delete(step.id);
-                }}
-                multiline submitBehavior="blurAndSubmit" returnKeyType="done" editable={!locked}
-                style={styles.input} selectionColor={colors.accent} value={step.text}
-                onChangeText={text => changeStep(step.id, text)} />
-              {error?.field === 'step' && error.id === step.id &&
-                <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
-            </View>
-          ))}
+          {stepFields()}
         </>
-      ) : draft.checklist?.length ? (
+      ) : canCompose ? null : draft.checklist?.length ? (
         <View style={styles.field}>
           <Text accessibilityRole="header" style={styles.label}>Chemistry checklist</Text>
           {draft.checklist.map((step, index) => (
@@ -312,6 +341,10 @@ const styles = StyleSheet.create({
   hint: { color: colors.muted, fontSize: 15, fontWeight: '400' },
   input: { minHeight: 50, paddingVertical: 12, paddingHorizontal: 14, fontSize: 17, color: colors.ink,
     borderColor: colors.line, borderWidth: 1, borderRadius: 10, backgroundColor: colors.surface },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stepInput: { flex: 1, minWidth: 0 },
+  removeStep: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  removeLabel: { fontSize: 15, color: colors.muted },
   pickerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   pickerButton: { flexGrow: 1, flexBasis: 135, minHeight: 52, borderColor: colors.line, borderWidth: 1,
     backgroundColor: colors.surface, borderRadius: 10, gap: 3, paddingHorizontal: 14, paddingVertical: 10 },

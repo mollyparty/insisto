@@ -1,7 +1,10 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { futurePending, nextPending, type Snapshot, type Task } from './taskEngine';
 import { Button, colors, formatAlertTime, styles } from './ui';
+import { BrandLockup } from './BrandLockup';
+import { CompletedTaskActions } from './CompletedTaskActions';
+import { useReducedMotion } from './useReducedMotion';
 
 type CommonProps = {
   snapshot: Snapshot;
@@ -17,6 +20,8 @@ type TodayProps = CommonProps & {
   onOpen: (id: string) => void;
   onDiagnostics: () => void;
   onQueue: () => void;
+  onOpenArchive: () => void;
+  onArchive: (id: string) => void;
   recentlyCompletedId?: string;
 };
 
@@ -64,8 +69,9 @@ function PermissionNotice({ permission, onPermission, busy }: {
   );
 }
 
-function TaskRow({ task, snapshot, now, onOpen, featured = false }: {
-  task: Task; snapshot: Snapshot; now: number; onOpen: (id: string) => void; featured?: boolean;
+function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = false }: {
+  task: Task; snapshot: Snapshot; now: number; onOpen: (id: string) => void;
+  onArchive: (id: string) => void; busy: boolean; featured?: boolean;
 }) {
   const done = task.completedAt !== null;
   const standout = featured || (task.important && !done);
@@ -82,7 +88,12 @@ function TaskRow({ task, snapshot, now, onOpen, featured = false }: {
   }
   return (
     <Pressable accessibilityRole="button" accessibilityHint="Opens task details" onPress={() => onOpen(task.id)}
-      style={({ pressed }) => [standout ? s.priorityCard : s.row, pressed && s.pressed]}>
+      accessibilityActions={done && !busy ? [{ name: 'archive', label: 'Archive' }] : undefined}
+      onAccessibilityAction={event => {
+        if (done && !busy && event.nativeEvent.actionName === 'archive') onArchive(task.id);
+      }}
+      style={({ pressed }) => [done ? (featured ? s.featuredBody : s.completedBody) :
+        standout ? [s.priorityCard, s.cobalt] : s.row, pressed && s.pressed]}>
       <Text style={[s.status, standout && s.onDark]}>{state}{daySuffix}</Text>
       <Text style={[standout ? s.priorityTitle : s.rowTitle, standout && s.onDark]}>{task.title}</Text>
       {actual.map(alert => (
@@ -101,12 +112,16 @@ function TaskRow({ task, snapshot, now, onOpen, featured = false }: {
 }
 
 export function TodayScreen({
-  snapshot, now, notice, busy, onOpen, onAdd, onPermission, onRetry, onDiagnostics, onQueue, recentlyCompletedId,
+  snapshot, now, notice, busy, onOpen, onAdd, onPermission, onRetry, onDiagnostics, onQueue,
+  onOpenArchive, onArchive, recentlyCompletedId,
 }: TodayProps) {
   const [options, setOptions] = useState(false);
   const [search, setSearch] = useState('');
+  const [revealedId, reveal] = useState<string | null>(null);
+  const reducedMotion = useReducedMotion();
   const query = search.trim().toLocaleLowerCase();
-  const visible = query ? snapshot.tasks.filter(task => task.title.toLocaleLowerCase().includes(query)) : snapshot.tasks;
+  const tasks = snapshot.tasks.filter(task => task.archivedAt === undefined);
+  const visible = query ? tasks.filter(task => task.title.toLocaleLowerCase().includes(query)) : tasks;
   const open = visible.filter(task => task.completedAt === null).sort((a, b) => a.reminderAt - b.reminderAt);
   const today = new Date(now).toDateString();
   const isToday = (task: Task) => new Date(task.reminderAt).toDateString() === today;
@@ -116,22 +131,32 @@ export function TodayScreen({
   const recent = visible.find(task => task.id === recentlyCompletedId && task.completedAt !== null);
   const completed = visible.filter(task => task.completedAt !== null && task.id !== recent?.id)
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
-  const row = (task: Task) => <TaskRow key={task.id} task={task} snapshot={snapshot} now={now} onOpen={onOpen} />;
+  function row(task: Task) {
+    const featured = task.id === recent?.id;
+    const content = <TaskRow key={task.id} task={task} snapshot={snapshot} now={now} onOpen={onOpen}
+      onArchive={onArchive} busy={busy} featured={featured} />;
+    if (task.completedAt === null) return content;
+    return <CompletedTaskActions key={task.id} id={task.id} title={task.title} featured={featured} busy={busy}
+      open={revealedId === task.id} onReveal={reveal} reducedMotion={reducedMotion} onArchive={onArchive}>
+      {content}
+    </CompletedTaskActions>;
+  }
 
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        automaticallyAdjustKeyboardInsets>
+        directionalLockEnabled onScrollBeginDrag={() => reveal(null)} automaticallyAdjustKeyboardInsets>
         <View>
           <View style={s.topLine}>
-            <Text style={s.brand}>INSISTO</Text>
+            <BrandLockup />
             <Pressable accessibilityRole="button" accessibilityLabel="More options" accessibilityState={{ expanded: options }}
-              onPress={() => setOptions(value => !value)} style={({ pressed }) => [s.more, pressed && s.pressed]}>
+              onPress={() => { reveal(null); setOptions(value => !value); }} style={({ pressed }) => [s.more, pressed && s.pressed]}>
               <Text style={s.moreGlyph}>•••</Text>
             </Pressable>
           </View>
           {options && (
             <View>
+              <Button title="Archived Tasks" variant="link" disabled={busy} onPress={onOpenArchive} />
               <Button title="Scheduled requests" variant="link" disabled={busy} onPress={onQueue} />
               <Button title="Notification diagnostics" variant="link" onPress={onDiagnostics} />
             </View>
@@ -141,19 +166,22 @@ export function TodayScreen({
         </View>
         <StatusMessage message={notice} />
         <RetryNotice issue={snapshot.issues['*']} onRetry={onRetry} busy={busy} />
-        {snapshot.tasks.length >= 6 && (
+        {(tasks.length >= 6 || !!search) && (
           <TextInput
             accessibilityLabel="Search tasks by title" placeholder="Search tasks by title" value={search}
-            onChangeText={setSearch} returnKeyType="search" clearButtonMode="while-editing" autoCorrect={false}
+            onChangeText={text => { reveal(null); setSearch(text); }} returnKeyType="search" clearButtonMode="while-editing" autoCorrect={false}
             placeholderTextColor={colors.muted} style={s.search}
           />
         )}
-        {recent && <TaskRow task={recent} featured snapshot={snapshot} now={now} onOpen={onOpen} />}
+        {recent && row(recent)}
         {open.length > 0 && <PermissionNotice permission={snapshot.permission} onPermission={onPermission} busy={busy} />}
-        {!snapshot.tasks.length && (
+        {!tasks.length && !query && (
           <View style={s.empty}>
-            <Text accessibilityRole="header" style={styles.heading}>No tasks yet</Text>
-            <Text style={styles.body}>Add a task and choose when you want a reminder.</Text>
+            <Text accessibilityRole="header" style={styles.heading}>
+              {snapshot.tasks.length ? 'No tasks on Today' : 'No tasks yet'}
+            </Text>
+            <Text style={styles.body}>{snapshot.tasks.length
+              ? 'Find your archived tasks in More options.' : 'Add a task and choose when you want a reminder.'}</Text>
           </View>
         )}
         {!!query && !visible.length && (
@@ -187,6 +215,39 @@ export function TodayScreen({
   );
 }
 
+type ArchiveProps = Pick<CommonProps, 'snapshot' | 'busy' | 'notice'> & {
+  onBack: () => void;
+  onDelete: (id: string) => void;
+};
+
+export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: ArchiveProps) {
+  const tasks = snapshot.tasks.filter(task => task.archivedAt !== undefined && task.completedAt !== null)
+    .sort((a, b) => b.archivedAt! - a.archivedAt!);
+  function confirmDelete(task: Task) {
+    Alert.alert(`Delete “${task.title}”?`, 'This permanently deletes the task and its progress from this device.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete permanently', style: 'destructive', onPress: () => onDelete(task.id) },
+    ]);
+  }
+  return (
+    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+      <Button title="<  Today" accessibilityLabel="Back to Today" variant="link" onPress={onBack} disabled={busy} />
+      <Text accessibilityRole="header" style={styles.title}>Archived Tasks</Text>
+      <StatusMessage message={notice} />
+      {!tasks.length && <Text style={styles.muted}>No archived tasks.</Text>}
+      {tasks.map(task => (
+        <View style={s.row} key={task.id}>
+          <Text style={s.rowTitle}>{task.title}</Text>
+          <Text style={styles.muted}>Completed {otherDate.format(task.completedAt!)}</Text>
+          {!!snapshot.issues[task.id] && <Text style={styles.body}>{snapshot.issues[task.id]}</Text>}
+          <Button title="Delete permanently" accessibilityLabel={`Delete ${task.title} permanently`}
+            variant="link" disabled={busy} onPress={() => confirmDelete(task)} />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
 export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked }: DetailProps) {
   const done = task.completedAt !== null;
   const next = !done && snapshot.permission === 'allowed' ? nextPending(task, snapshot.pending, now) : null;
@@ -211,7 +272,8 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
         {checklist.length > 0 && (
           <View style={s.field}>
             <Text accessibilityRole="header" style={s.groupTitle}>
-              {task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
+              {task.checklistTemplate === 'composed' ? 'Checklist' :
+                task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
             </Text>
             <Text style={styles.muted}>{checkedCount} of {checklist.length} checked</Text>
             {checklist.map(step => (
@@ -219,7 +281,7 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
                 accessibilityRole="checkbox" accessibilityLabel={step.text}
                 accessibilityState={{ checked: step.checked, disabled: done || busy }}
                 disabled={done || busy} onPress={() => onStepChecked(step.id, !step.checked)}
-                style={({ pressed }) => [s.stepRow, pressed && s.pressed]}>
+                style={({ pressed }) => [s.stepRow, pressed && s.stepPressed]}>
                 <View style={[s.checkBox, step.checked && s.checkedBox]}>
                   {step.checked && <Text allowFontScaling={false} style={s.checkmark}>✓</Text>}
                 </View>
@@ -263,7 +325,6 @@ const s = StyleSheet.create({
   topLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   more: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   moreGlyph: { color: colors.accent, fontSize: 17, fontWeight: '700', letterSpacing: 1.5 },
-  brand: { color: colors.ink, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
   panel: { borderLeftWidth: 3, borderLeftColor: colors.accent, paddingLeft: 14, gap: 6 },
   panelTitle: { color: colors.ink, fontWeight: '700', fontSize: 18 },
   feedback: { color: colors.ink, fontSize: 16, fontWeight: '500' },
@@ -274,6 +335,9 @@ const s = StyleSheet.create({
   empty: { gap: 8, marginTop: 22 },
   priorityGroup: { gap: 12 },
   priorityCard: { backgroundColor: colors.ink, borderRadius: 20, padding: 21, gap: 8 },
+  cobalt: { backgroundColor: colors.accent },
+  featuredBody: { minHeight: 56, paddingVertical: 21, gap: 8 },
+  completedBody: { minHeight: 56, paddingVertical: 14, gap: 4 },
   priorityTitle: { color: colors.ink, fontSize: 29, fontWeight: '700', letterSpacing: -0.4 },
   onDark: { color: colors.paper },
   row: { minHeight: 56, paddingVertical: 14, gap: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
@@ -291,4 +355,5 @@ const s = StyleSheet.create({
   checkedBox: { borderColor: colors.accent, backgroundColor: colors.accent },
   checkmark: { color: colors.paper, fontSize: 16, fontWeight: '700' },
   stepText: { flex: 1 },
+  stepPressed: { opacity: 0.7, backgroundColor: colors.surface },
 });

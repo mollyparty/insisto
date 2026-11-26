@@ -17,9 +17,9 @@ function hasText(value: unknown): value is string {
 }
 
 function isChecklist(value: unknown, template: unknown): boolean {
-  if (template !== undefined && template !== 'math') return false;
+  if (template !== undefined && template !== 'math' && template !== 'composed') return false;
   if (value === undefined) return template === undefined;
-  if (!Array.isArray(value)) return false;
+  if (!Array.isArray(value) || (template === 'composed' && value.length === 0)) return false;
   const ids = new Set<string>();
   for (const step of value) {
     if (!isObject(step) || !hasText(step.id) || ids.has(step.id)
@@ -42,6 +42,7 @@ function isTask(row: unknown): row is Task {
     && typeof row.shortTest === 'boolean'
     && isTimestamp(row.reminderAt) && isTimestamp(row.createdAt)
     && (row.completedAt === null || isTimestamp(row.completedAt))
+    && (row.archivedAt === undefined || (isTimestamp(row.archivedAt) && row.completedAt !== null))
     && typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 0
     && Array.isArray(row.requestIds) && row.requestIds.every(hasText)
     && isChecklist(row.checklist, row.checklistTemplate)

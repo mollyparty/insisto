@@ -1,5 +1,5 @@
-import { hasMathStepIds, mergeMathEdit, type MathEditPatch } from './mathChecklist.ts';
-export { createMathEditPatch, freshMathChecklist, type MathEditPatch } from './mathChecklist.ts';
+import { hasMathStepIds, mergeChecklistEdit, type ChecklistEditPatch } from './mathChecklist.ts';
+export { createChecklistEditPatch, createMathEditPatch, freshMathChecklist, type ChecklistEditPatch, type MathEditPatch } from './mathChecklist.ts';
 
 export const DEFAULT_FOLLOWUP_MS = 30 * 60_000;
 export const TEST_INITIAL_MS = 30_000;
@@ -26,7 +26,7 @@ export type TaskDraft = {
   followUp: boolean;
   shortTest: boolean;
   checklist?: ChecklistStep[];
-  checklistTemplate?: 'math';
+  checklistTemplate?: 'math' | 'composed';
 };
 
 export type Task = TaskDraft & {
@@ -34,6 +34,7 @@ export type Task = TaskDraft & {
   revision: number;
   createdAt: number;
   completedAt: number | null;
+  archivedAt?: number;
   requestIds: string[];
   checklistFollowup?: ChecklistFollowup;
 };
@@ -85,9 +86,14 @@ export function validateDraft(draft: TaskDraft, existing: Pick<TaskDraft, 'remin
   if (draft.reminderAt <= now && draft.reminderAt !== existing?.reminderAt) {
     return 'Choose a reminder time in the future.';
   }
-  if (draft.checklistTemplate === 'math') {
-    if (!draft.checklist || !hasMathStepIds(draft.checklist)) return 'The Math checklist needs its three original steps.';
-    const blank = draft.checklist.findIndex(step => !step.text.trim());
+  if (draft.checklistTemplate) {
+    const steps = draft.checklist;
+    if (draft.checklistTemplate === 'math' && !hasMathStepIds(steps)) return 'The Math checklist needs its three original steps.';
+    if (!steps?.length) return 'Add a step to the checklist.';
+    if (steps.some(step => !step.id.trim()) || new Set(steps.map(step => step.id)).size !== steps.length) {
+      return 'Each checklist step needs its own ID.';
+    }
+    const blank = steps.findIndex(step => !step.text.trim());
     if (blank !== -1) return `Enter text for step ${blank + 1}.`;
   }
   return null;
@@ -109,6 +115,13 @@ function followupBody(task: Task): string | undefined {
 
 function requestId(task: Task, kind: NativePending['kind']): string {
   return `insisto-task-${task.id}-v${task.revision}-${kind}`;
+}
+
+function belongsToTask(task: Task, alert: NativePending) {
+  if (alert.taskId) return alert.taskId === task.id;
+  // A malformed owned payload may have lost its routing ID while cancellation is pending.
+  return task.completedAt !== null && (task.requestIds.includes(alert.id) ||
+    alert.id === requestId(task, 'initial') || alert.id === requestId(task, 'followup'));
 }
 
 function matches(task: Task, alert: NativePending): boolean {
@@ -275,7 +288,9 @@ export function createTaskEngine(deps: Dependencies) {
     const progressOnly = scope === 'followup';
     const selected = selectedId ? tasks.filter(task => task.id === selectedId) : tasks;
     const byId = new Map(selected.map(task => [task.id, task]));
-    const inScope = (alert: NativePending) => (!selectedId || alert.taskId === selectedId) && (!progressOnly || alert.kind === 'followup');
+    const selectedTask = selectedId ? byId.get(selectedId) : undefined;
+    const inSelectedTask = (alert: NativePending) => !selectedId || (selectedTask ? belongsToTask(selectedTask, alert) : alert.taskId === selectedId);
+    const inScope = (alert: NativePending) => inSelectedTask(alert) && (!progressOnly || alert.kind === 'followup');
     const problem = (id: string, message: string) => {
       issues[id] = issues[id] ? `${issues[id]} ${message}` : message;
     };
@@ -285,7 +300,7 @@ export function createTaskEngine(deps: Dependencies) {
       const timestamp = now();
       // Scope limits native writes. Every future slot for the selected task still
       // needs a fresh comparison, even when an edit only touched the follow-up.
-      const rows = selectedId ? observed.filter(row => row.taskId === selectedId) : observed;
+      const rows = selectedId ? observed.filter(inSelectedTask) : observed;
       const stale = staleRequests(byId, rows, permission, timestamp);
       for (const id of new Set(stale.map(alert => alert.taskId))) {
         problem(byId.has(id) ? id : '*', 'Old alerts are still pending. Retry to finish clearing them.');
@@ -392,7 +407,7 @@ export function createTaskEngine(deps: Dependencies) {
       let changed = false;
       tasks = tasks.map(task => {
         if (selectedId && task.id !== selectedId) return task;
-        const ids = verified.filter(item => item.taskId === task.id).map(item => item.id).sort();
+        const ids = verified.filter(item => belongsToTask(task, item)).map(item => item.id).sort();
         if (ids.length === task.requestIds.length && ids.every((id, index) => id === task.requestIds[index])) return task;
         changed = true;
         return {...task, requestIds: ids};
@@ -414,7 +429,7 @@ export function createTaskEngine(deps: Dependencies) {
     const validation = validateDraft(draft, existing, timestamp);
     if (validation) throw new Error(validation);
     const checklist = draft.checklist?.map(step => ({
-      ...step, text: draft.checklistTemplate === 'math' ? step.text.trim() : step.text,
+      ...step, text: draft.checklistTemplate ? step.text.trim() : step.text,
     }));
     const saved: Task = {
       title: draft.title.trim(), firstStep: draft.firstStep.trim(),
@@ -446,6 +461,31 @@ export function createTaskEngine(deps: Dependencies) {
     return reconcile(updated, saved.id, scope);
   }
 
+  const editChecklist = (id: string, patch: ChecklistEditPatch) => serial(async () => {
+    const tasks = await deps.read();
+    const existing = tasks.find(task => task.id === id);
+    if (!existing) throw new Error('This task is no longer available.');
+    if (existing.completedAt !== null) throw new Error('This task is already completed.');
+    const merged = mergeChecklistEdit(existing, patch);
+    if (merged === existing) return reconcile(tasks, id, 'read');
+    let scope: Scope = 'read';
+    if (alertContentChanged(merged, existing)) scope = 'task';
+    else if (followupBody(merged) !== followupBody(existing)) scope = 'followup';
+    return persistDraft(tasks, merged, existing, scope);
+  });
+
+  async function writeArchiveChange(tasks: Task[], applied: (rows: Task[]) => boolean, failure: string) {
+    try {
+      await deps.write(tasks);
+      return tasks;
+    } catch {
+      // A rejected storage acknowledgement can follow a successful durable write.
+      const observed = await deps.read().catch(() => null);
+      if (observed && applied(observed)) return observed;
+      throw new Error(failure);
+    }
+  }
+
   return {
     refresh: () => serial(async () => reconcile(await deps.read())),
     inspectTask: (id: string) => serial(async () => reconcile(await deps.read(), id, 'read')),
@@ -454,23 +494,13 @@ export function createTaskEngine(deps: Dependencies) {
       const existing = id ? tasks.find(task => task.id === id) : undefined;
       if (id && !existing) throw new Error('This task is no longer available.');
       if (existing?.completedAt != null) throw new Error('This task is already completed.');
-      if (existing?.checklistTemplate === 'math') throw new Error('Reopen the task to edit its Math checklist.');
+      if (existing?.checklistTemplate) throw new Error('Reopen the task to edit its checklist.');
       // A legacy editor cannot replace progress or convert an existing task into another template.
       const intended = existing ? { ...draft, checklist: existing.checklist, checklistTemplate: existing.checklistTemplate } : draft;
       return persistDraft(tasks, intended, existing);
     }),
-    editMath: (id: string, patch: MathEditPatch) => serial(async () => {
-      const tasks = await deps.read();
-      const existing = tasks.find(task => task.id === id);
-      if (!existing) throw new Error('This task is no longer available.');
-      if (existing.completedAt !== null) throw new Error('This task is already completed.');
-      const merged = mergeMathEdit(existing, patch);
-      if (merged === existing) return reconcile(tasks, id, 'read');
-      let scope: Scope = 'read';
-      if (alertContentChanged(merged, existing)) scope = 'task';
-      else if (followupBody(merged) !== followupBody(existing)) scope = 'followup';
-      return persistDraft(tasks, merged, existing, scope);
-    }),
+    editChecklist,
+    editMath: editChecklist,
     setStepChecked: (id: string, stepId: string, checked: boolean) => serial(async () => {
       const tasks = await deps.read();
       const task = tasks.find(item => item.id === id);
@@ -492,6 +522,34 @@ export function createTaskEngine(deps: Dependencies) {
       const updated = tasks.map(item => item.id === id ? {...item, completedAt: now()} : item);
       await deps.write(updated);
       return reconcile(updated, id);
+    }),
+    archive: (id: string) => serial(async () => {
+      const tasks = await deps.read();
+      const task = tasks.find(row => row.id === id);
+      if (!task || task.completedAt === null) throw new Error('Only completed tasks can be archived.');
+      if (task.archivedAt !== undefined) return reconcile(tasks, id);
+      const archivedAt = now();
+      const updated = tasks.map(row => row.id === id ? { ...row, archivedAt } : row);
+      const saved = await writeArchiveChange(updated, rows => rows.some(row => row.id === id && row.archivedAt === archivedAt),
+        'Archiving could not be confirmed. Try Archive again.');
+      return reconcile(saved, id);
+    }),
+    deleteArchived: (id: string) => serial(async () => {
+      const tasks = await deps.read();
+      const task = tasks.find(row => row.id === id);
+      if (!task) return reconcile(tasks, id, 'read'); // An already deleted record is a safe retry.
+      if (task.completedAt === null || task.archivedAt === undefined) {
+        throw new Error('Only an archived, completed task can be permanently deleted.');
+      }
+      // Keep the record and its identifiers until the native queue confirms cleanup.
+      const cleaned = await reconcile(tasks, id);
+      if (!cleaned.pending || cleaned.pending.some(row => belongsToTask(task, row))) {
+        throw new Error('Reminder cleanup could not be confirmed. This task is still archived. Try deleting it again.');
+      }
+      const remaining = cleaned.tasks.filter(row => row.id !== id);
+      const saved = await writeArchiveChange(remaining, rows => !rows.some(row => row.id === id),
+        'Deletion could not be confirmed. Try deleting this archived task again.');
+      return { ...cleaned, tasks: saved };
     }),
   };
 }

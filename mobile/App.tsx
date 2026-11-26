@@ -4,13 +4,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import Diagnostics from './Diagnostics';
 import { TaskEditor } from './TaskEditor';
-import { DetailScreen, TodayScreen } from './TaskScreens';
+import { ArchivedScreen, DetailScreen, TodayScreen } from './TaskScreens';
 import { TaskQueueStatus } from './TaskQueueStatus';
 import { Button } from './ui';
 import { engine, readTaskTap, requestTaskPermission } from './taskNative';
-import type { MathEditPatch, Snapshot, TaskDraft } from './taskEngine';
+import type { ChecklistEditPatch, Snapshot, TaskDraft } from './taskEngine';
 
-type Route = { name: 'today' | 'permission' | 'diagnostics' | 'queue' } | { name: 'detail'; id: string } | { name: 'edit'; id?: string };
+type Route = { name: 'today' | 'archived' | 'permission' | 'diagnostics' | 'queue' } | { name: 'detail'; id: string } | { name: 'edit'; id?: string };
 type Tap = NonNullable<ReturnType<typeof readTaskTap>>;
 const today: Route = { name: 'today' };
 
@@ -173,13 +173,13 @@ function Insisto() {
     });
   }
 
-  async function saveMathEdit(patch: MathEditPatch) {
+  async function saveChecklistEdit(patch: ChecklistEditPatch) {
     const id = route.name === 'edit' ? route.id : undefined;
     if (!id) throw new Error('Reopen this task to edit its steps.');
     await action(async () => {
       let next: Snapshot;
       try {
-        next = await engine.editMath(id, patch);
+        next = await engine.editChecklist(id, patch);
       } catch (error) {
         // Keep the draft mounted. Cancel returns to the latest task and its observed alerts.
         const latest = await engine.inspectTask(id).catch(() => null);
@@ -208,6 +208,21 @@ function Insisto() {
       setNotice('');
       showSnapshot(await engine.setStepChecked(taskId, stepId, checked));
     }).catch(error => setNotice('Could not save checklist progress. ' + problem(error)));
+  }
+
+  function archive(id: string) {
+    void action(async () => {
+      showSnapshot(await engine.archive(id));
+      setRecentlyCompletedId(undefined);
+      setNotice('Task moved to Archived Tasks.');
+    }).catch(error => setNotice(problem(error)));
+  }
+
+  function deleteArchived(id: string) {
+    void action(async () => {
+      showSnapshot(await engine.deleteArchived(id));
+      setNotice('Task permanently deleted.');
+    }).catch(error => setNotice(problem(error)));
   }
 
   function permission() {
@@ -240,6 +255,9 @@ function Insisto() {
     screen = <Diagnostics onBack={() => { navigate(today); void refresh(); }} />;
   } else if (route.name === 'queue') {
     screen = <TaskQueueStatus tasks={snapshot.tasks} onBack={() => navigate(today)} />;
+  } else if (route.name === 'archived') {
+    screen = <ArchivedScreen snapshot={snapshot} busy={busy} notice={notice} onBack={() => navigate(today)}
+      onDelete={deleteArchived} />;
   } else if (route.name === 'permission') {
     screen = <ScrollView contentContainerStyle={s.permission}>
       <Text style={s.kicker}>TASK SAVED</Text>
@@ -253,7 +271,7 @@ function Insisto() {
     </ScrollView>;
   } else if (route.name === 'edit') {
     const task = snapshot.tasks.find(item => item.id === route.id);
-    screen = <TaskEditor key={route.id ?? 'new'} task={task} busy={busy} onSave={save} onSaveMathEdit={saveMathEdit}
+    screen = <TaskEditor key={route.id ?? 'new'} task={task} busy={busy} onSave={save} onSaveChecklistEdit={saveChecklistEdit}
       onCancel={() => navigate(task ? { name: 'detail', id: task.id } : today)} />;
   } else {
     const task = route.name === 'detail' ? snapshot.tasks.find(item => item.id === route.id) : undefined;
@@ -262,6 +280,7 @@ function Insisto() {
         onStepChecked={(id, checked) => checkStep(task.id, id, checked)}
         onEdit={() => navigate({ name: 'edit', id: task.id })} onDone={() => done(task.id)} /> :
       <TodayScreen {...shared} snapshot={snapshot} recentlyCompletedId={recentlyCompletedId} onAdd={() => navigate({ name: 'edit' })}
+        onArchive={archive} onOpenArchive={() => navigate({ name: 'archived' })}
         onQueue={() => { void openQueue(); }}
         onOpen={id => navigate({ name: 'detail', id })} onDiagnostics={() => navigate({ name: 'diagnostics' })} />;
   }
