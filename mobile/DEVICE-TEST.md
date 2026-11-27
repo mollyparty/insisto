@@ -1,5 +1,13 @@
 # Insisto iPhone checks
 
+## Continue on Today
+
+Compare `feature/continue-on-today` (port 8081) with the frozen `0b2cfb8` build (port 8084). Record the full commit and tester. The prior build was reported to look good on the iPhone; its appearance is the baseline for this check.
+
+1. Keep another ordinary task open and a disposable completed task on Today. Add **Study for chemistry** with the three suggested steps and turn on **Important**. Open it, check **Review chapter 4 notes**, and go back to Today. Tap **Continue** immediately. Check the same Chemistry task opens with its first checkmark saved. Uncheck the notes step and return: the card should offer **Review chapter 4 notes** again.
+2. Try tapping the title as well as **Continue**. With VoiceOver, check the card is one button and its title, next step and timing are readable. With larger type and Reduce Motion, try a long step, one completion, then several. Compare the gap below **Completed** with **Important**, scroll immediately on return, and reveal and close a completed row's Archive action.
+3. Give a teammate the phone and ask them to pick up Chemistry and tell you when the next reminder is due, if one is queued. Record their actions and words. Use the **Saturday Chemistry demo** delivery and early completion runs below on the exact build selected for filming.
+
 ## Responsive progress rehearsal
 
 Compare `feature/responsive-progress` (port 8081) with the frozen `e40e5e3` candidate (port 8083). Record the full commit and who operated the phone. Follow the two timed runs under **Saturday Chemistry demo** below.

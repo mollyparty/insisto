@@ -45,23 +45,25 @@ modules['./CompletedTaskActions'] = loadScreenModule('./CompletedTaskActions');
 const { TodayScreen, DetailScreen } = loadScreenModule('./TaskScreens');
 const { colors } = modules['./ui'];
 
-function textStyles(element) {
+function textStyles(element, onText) {
   const labels = new Map();
-  function visit(node, backgroundColor, color) {
+  function visit(node, backgroundColor, color, buttons = []) {
     if (typeof node === 'string') {
       labels.set(node.trim(), { backgroundColor, color });
+      onText?.(node.trim(), buttons);
       return;
     }
     if (!isValidElement(node)) return;
     if (typeof node.type === 'function') {
-      visit(node.type(node.props), backgroundColor, color);
+      visit(node.type(node.props), backgroundColor, color, buttons);
       return;
     }
     const { style, children } = node.props;
     const layers = typeof style === 'function' ? style({ pressed: false }) : style;
     const resolved = Object.assign({}, ...[layers].flat(Infinity));
+    const targets = node.type === native.Pressable ? [...buttons, node] : buttons;
     Children.forEach(children, child =>
-      visit(child, resolved.backgroundColor ?? backgroundColor, resolved.color ?? color));
+      visit(child, resolved.backgroundColor ?? backgroundColor, resolved.color ?? color, targets));
   }
   visit(element);
   return labels;
@@ -95,6 +97,47 @@ test('open cards stay cobalt and completed tasks keep neutral surfaces, completi
     [highlighted.title, ordinary.title, recent.title, older.title, oldest.title]);
   for (const task of [highlighted, ordinary]) {
     assert.equal(textStyles(DetailScreen({ ...props, task })).get(task.title).backgroundColor, colors.accent);
+  }
+});
+
+test('Continue is a single task-ID action on the existing featured unfinished checklist', () => {
+  const now = new Date(2026, 10, 27, 12).getTime();
+  const next = 'Do five practice problems';
+  const lead = {
+    id: 'chem-1', title: 'Study for chemistry', important: true, completedAt: null, reminderAt: now,
+    checklist: engine.freshChemistryChecklist().map((step, i) => ({ ...step, checked: i === 0 })),
+  };
+  const other = { ...lead, id: 'chem-2', important: false, reminderAt: now - 60_000 };
+  const done = { ...lead, id: 'done', completedAt: now };
+  const archived = { ...done, id: 'archived', archivedAt: now };
+  const opened = [];
+  function render(tasks) {
+    const actions = [];
+    textStyles(TodayScreen({
+      snapshot: { tasks, permission: 'allowed', pending: [], issues: {} },
+      now, busy: false, notice: '', onOpen: id => opened.push(id),
+    }), (label, buttons) => {
+      if (label === 'Continue') {
+        assert.equal(buttons.length, 1, 'the card is the sole touch target for Continue');
+        actions.push(buttons[0]);
+      }
+    });
+    return actions;
+  }
+  const actions = render([other, archived, done, lead]);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].props.accessibilityRole, 'button');
+  assert.ok(actions[0].props.accessibilityHint);
+  const contents = textStyles(jsx.jsxs(jsx.Fragment, { children: actions[0].props.children }));
+  assert.ok(contents.has(next));
+  assert.ok(contents.has(lead.title));
+  actions[0].props.onPress();
+  assert.deepEqual(opened, [lead.id], 'same-title tasks must route by the selected ID');
+
+  const finishedSteps = { ...lead, checklist: lead.checklist.map(step => ({ ...step, checked: true })) };
+  const ordinary = { ...lead, checklist: undefined, firstStep: 'Read chapter four' };
+  for (const tasks of [[finishedSteps, other], [ordinary, other], [done], [archived], []]) {
+    assert.equal(render(tasks).length, 0, 'a secondary checklist must not replace the selected lead');
   }
 });
 

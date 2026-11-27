@@ -76,8 +76,9 @@ function nextAction(task: Task) {
   return task.checklist ? task.checklist.find(step => !step.checked)?.text : task.firstStep;
 }
 
-function ReminderTiming({ task, snapshot, now, light = false, detail = false, confirmed, updated }: {
+function ReminderTiming({ task, snapshot, now, light = false, detail = false, confirmed, updated, continuing = false }: {
   task: Task; snapshot: Snapshot; now: number; light?: boolean; detail?: boolean; confirmed?: NativePending[]; updated?: NativePending;
+  continuing?: boolean;
 }) {
   if (task.completedAt !== null) return null;
   const style = [s.timing, light && s.onDark];
@@ -92,7 +93,9 @@ function ReminderTiming({ task, snapshot, now, light = false, detail = false, co
       (followup && task.checklist?.length && !observed)) {
     return <Text style={style}>Reminder status unconfirmed</Text>;
   }
-  if (!alerts.length) return <Text style={style}>No upcoming alerts</Text>;
+  if (!alerts.length) return <Text style={style}>
+    {continuing && task.reminderAt <= now ? 'Still open · No upcoming alerts' : 'No upcoming alerts'}
+  </Text>;
   const showUpdate = updated && sameFollowup(updated, observed);
   return <View style={s.times}>{alerts.map(alert => {
     const time = formatAlertTime(alert.dueAt, now, task.shortTest);
@@ -111,13 +114,29 @@ function CompletedLabel() {
   </Text>;
 }
 
-function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = false }: {
+function ResumeStep({ label, reducedMotion }: { label: string; reducedMotion: boolean }) {
+  const [opacity] = useState(() => new Animated.Value(1));
+  const previous = useRef(label);
+  useEffect(() => {
+    const changed = previous.current !== label;
+    previous.current = label;
+    if (!changed || reducedMotion) return;
+    opacity.setValue(0.9);
+    const fade = Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true });
+    fade.start();
+    return () => { fade.stop(); opacity.setValue(1); };
+  }, [label, reducedMotion, opacity]);
+  return <Animated.View style={{ opacity }}><Text style={s.nextAction}>{label}</Text></Animated.View>;
+}
+
+function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, reducedMotion, featured = false }: {
   task: Task; snapshot: Snapshot; now: number; onOpen: (id: string) => void;
-  onArchive: (id: string) => void; busy: boolean; featured?: boolean;
+  onArchive: (id: string) => void; busy: boolean; reducedMotion: boolean; featured?: boolean;
 }) {
   const done = task.completedAt !== null;
   const openHighlight = featured && !done;
   const action = !done && nextAction(task);
+  const canContinue = openHighlight && !!task.checklist?.length && !!action;
   const issue = snapshot.issues[task.id];
   const showDate = !done && new Date(task.reminderAt).toDateString() !== new Date(now).toDateString();
   return (
@@ -127,19 +146,27 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = fals
         if (done && !busy && event.nativeEvent.actionName === 'archive') onArchive(task.id);
       }}
       style={({ pressed }) => [done ? (featured ? s.featuredBody : s.completedBody) :
-        featured ? s.priorityCard : s.row, pressed && s.pressed]}>
+        featured ? s.priorityCard : s.row, pressed && (canContinue ? s.resumePressed : s.pressed)]}>
       <Text style={[openHighlight ? s.priorityTitle : s.rowTitle, openHighlight && s.onDark]}>{task.title}</Text>
       {!!action && (featured ? (
         <View style={s.nextBlock}>
           <Text style={s.nextLabel}>Next step</Text>
-          <Text style={s.nextAction}>{action}</Text>
+          {canContinue ? <ResumeStep label={action} reducedMotion={reducedMotion} /> :
+            <Text style={s.nextAction}>{action}</Text>}
         </View>
       ) : <Text style={styles.body}>Next: {action}</Text>)}
       {showDate && <Text style={[s.timing, featured && s.onDark]}>
         {task.important ? 'Important · ' : ''}{otherDate.format(task.reminderAt)}
       </Text>}
-      {done ? <CompletedLabel /> :
-        <ReminderTiming task={task} snapshot={snapshot} now={now} light={featured} />}
+      {done ? <CompletedLabel /> : canContinue ? (
+        <View style={s.resumeFooter}>
+          <View style={s.resumeTiming}><ReminderTiming task={task} snapshot={snapshot} now={now} light continuing /></View>
+          <View style={s.continueCue}>
+            <Text style={s.continueLabel}>Continue</Text>
+            <View accessible={false} style={s.chevron} />
+          </View>
+        </View>
+      ) : <ReminderTiming task={task} snapshot={snapshot} now={now} light={featured} />}
       {!!issue && <Text style={[s.status, openHighlight && s.onDark]}>
         {done ? 'Alert cleanup needs attention' : 'Reminders need attention'}
       </Text>}
@@ -179,7 +206,7 @@ export function TodayScreen({
   function row(task: Task) {
     const featured = task.id === recent?.id || task.id === lead?.id;
     const content = <TaskRow key={task.id} task={task} snapshot={snapshot} now={now} onOpen={onOpen}
-      onArchive={onArchive} busy={busy} featured={featured} />;
+      onArchive={onArchive} busy={busy} featured={featured} reducedMotion={reducedMotion} />;
     if (task.completedAt === null) return content;
     return <CompletedTaskActions key={task.id} id={task.id} title={task.title} featured={featured} busy={busy}
       open={revealedId === task.id} onReveal={reveal} reducedMotion={reducedMotion} onArchive={onArchive}>
@@ -253,10 +280,12 @@ export function TodayScreen({
           </View>
         )}
         {(recent || completed.length > 0) && (
-          <View>
+          <View style={s.priorityGroup}>
             <Text accessibilityRole="header" style={s.groupTitle}>Completed</Text>
-            {recent && row(recent)}
-            {completed.map(row)}
+            <View>
+              {recent && row(recent)}
+              {completed.map(row)}
+            </View>
           </View>
         )}
       </ScrollView>
@@ -404,6 +433,13 @@ const s = StyleSheet.create({
   empty: { gap: 8, marginTop: 22 },
   priorityGroup: { gap: 8 },
   priorityCard: { backgroundColor: colors.accent, borderRadius: 20, padding: 20, gap: 14 },
+  resumeFooter: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 8 },
+  resumePressed: { opacity: 0.86 },
+  resumeTiming: { flexGrow: 1, maxWidth: '100%' },
+  continueCue: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  continueLabel: { color: colors.surface, fontSize: 16, fontWeight: '600', flexShrink: 1 },
+  chevron: { width: 7, height: 7, borderTopWidth: 2, borderRightWidth: 2, borderColor: colors.surface,
+    transform: [{ rotate: '45deg' }] },
   nextBlock: { borderLeftWidth: 2, borderLeftColor: colors.paper, paddingLeft: 12, gap: 3 },
   nextLabel: { color: colors.paper, fontSize: 14, fontWeight: '600' },
   nextAction: { color: colors.surface, fontSize: 22, lineHeight: 28, fontWeight: '600', letterSpacing: -0.3 },
