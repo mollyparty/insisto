@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/insisto-logo.svg" alt="Insisto symbol and wordmark" width="280">
+</p>
+
 # Insisto
 
 **Know when to start, not just when it’s due.**
