@@ -1,5 +1,14 @@
 # Insisto iPhone checks
 
+## Make this step smaller
+
+Use a disposable task for the interaction check and a fresh task for each timed run. Record the full local commit, tester, iOS version, and Expo Go version with the results.
+
+1. Add **Study for chemistry**. Focus **New step**, accept the three Chemistry suggestions, turn on **Important**, and save. From Today, open the task and tap **Make this step smaller**. Select the first-page suggestion, edit it, then tap **Cancel**. Check that the original label and reminder are intact. Open help again, edit a suggestion, and tap **Save step**. Return to Today and tap **Continue** immediately. Check the same task opens with the saved wording and its checkmarks intact. On a fresh edit, try **Undo** before leaving Detail.
+2. Repeat with a long custom label, the keyboard open, larger text, Reduce Motion, and VoiceOver. Check whether the preview, Save, Cancel, and return focus are reachable. Rapidly open and cancel help. Ask a teammate, without coaching, “That next step feels too big. Make it something you’d actually start.” Record what they do, what they think Save changes, and whether they can tell when their reminder is due.
+3. **Delivery.** Create fresh Chemistry with follow-up and **Short test timing** enabled. In **Today → More options → Scheduled requests**, capture the initial request and the follow-up’s body, Task ID, Request ID, and full Due UTC. Return to Chemistry, save the smaller wording well before the follow-up cutoff, then reopen the inspector. Require exactly one Chemistry follow-up with its revised body and identical IDs and Due UTC. The edit must leave a still-pending initial alone. Lock ahead of the follow-up and observe through its deadline plus 15 seconds. Count the revised alert and tap it to verify the task and wording. Record actual delivery separately from queue readback.
+4. **Early Done.** Schedule an unrelated control reminder later than the observation window. Create fresh Chemistry with the same short timing and record the Chemistry follow-up’s exact Due UTC and both tasks’ IDs. Complete Chemistry before that deadline. Refresh the read-only inspector and confirm that Chemistry’s requests are gone while the control retains its ID and time. Relock through the original Chemistry deadline plus 15 seconds. Record the end of the quiet window and any alert actually seen.
+
 ## Continue on Today
 
 Compare `feature/continue-on-today` (port 8081) with the frozen `0b2cfb8` build (port 8084). Record the full commit and tester. The prior build was reported to look good on the iPhone; its appearance is the baseline for this check.

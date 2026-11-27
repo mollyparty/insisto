@@ -474,7 +474,7 @@ export function createTaskEngine(deps: Dependencies) {
     return persistDraft(tasks, merged, existing, scope);
   });
 
-  async function writeArchiveChange(tasks: Task[], applied: (rows: Task[]) => boolean, failure: string) {
+  async function writeAndConfirm(tasks: Task[], applied: (rows: Task[]) => boolean, failure: string) {
     try {
       await deps.write(tasks);
       return tasks;
@@ -501,6 +501,28 @@ export function createTaskEngine(deps: Dependencies) {
     }),
     editChecklist,
     editMath: editChecklist,
+    renameNextStep: (id: string, stepId: string, expectedText: string, newText: string) => serial(async () => {
+      const tasks = await deps.read();
+      const task = tasks.find(row => row.id === id);
+      if (!task) throw new Error('This task is no longer available.');
+      if (task.completedAt !== null) throw new Error('This task is complete. Its checklist can no longer be changed.');
+      const steps = task.checklist ?? [];
+      const current = steps.find(step => !step.checked);
+      if (!current || current.id !== stepId || current.text !== expectedText) {
+        throw new Error('Your next step changed. Copy any wording you want to keep, then reopen the current step.');
+      }
+      const text = newText.trim();
+      if (!text) throw new Error('Enter a smaller step.');
+      if (text === current.text) return reconcile(tasks, id, 'read');
+
+      const checklist = steps.map(step => step.id === stepId ? { ...step, text } : step);
+      const updated = tasks.map(row => row.id === id ? { ...row, checklist } : row);
+      const saved = await writeAndConfirm(updated, rows => {
+        const observed = rows.find(row => row.id === id && row.completedAt === null)?.checklist?.find(step => !step.checked);
+        return observed?.id === stepId && observed.text === text;
+      }, 'Couldn’t confirm the step change. Try again.');
+      return reconcile(saved, id, 'followup');
+    }),
     setStepChecked: (id: string, stepId: string, checked: boolean) => serial(async () => {
       const tasks = await deps.read();
       const task = tasks.find(item => item.id === id);
@@ -530,7 +552,7 @@ export function createTaskEngine(deps: Dependencies) {
       if (task.archivedAt !== undefined) return reconcile(tasks, id);
       const archivedAt = now();
       const updated = tasks.map(row => row.id === id ? { ...row, archivedAt } : row);
-      const saved = await writeArchiveChange(updated, rows => rows.some(row => row.id === id && row.archivedAt === archivedAt),
+      const saved = await writeAndConfirm(updated, rows => rows.some(row => row.id === id && row.archivedAt === archivedAt),
         'Archiving could not be confirmed. Try Archive again.');
       return reconcile(saved, id);
     }),
@@ -547,7 +569,7 @@ export function createTaskEngine(deps: Dependencies) {
         throw new Error('Reminder cleanup could not be confirmed. This task is still archived. Try deleting it again.');
       }
       const remaining = cleaned.tasks.filter(row => row.id !== id);
-      const saved = await writeArchiveChange(remaining, rows => !rows.some(row => row.id === id),
+      const saved = await writeAndConfirm(remaining, rows => !rows.some(row => row.id === id),
         'Deletion could not be confirmed. Try deleting this archived task again.');
       return { ...cleaned, tasks: saved };
     }),

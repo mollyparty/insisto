@@ -15,6 +15,7 @@ type Route = { name: 'today' | 'archived' | 'permission' | 'diagnostics' | 'queu
 type Tap = NonNullable<ReturnType<typeof readTaskTap>>;
 type StepFeedback =
   | { kind: 'saving'; taskId: string; stepId: string }
+  | { kind: 'renaming'; taskId: string }
   | { kind: 'updated'; alert: NativePending }
   | { kind: 'failed'; taskId: string; message: string };
 const today: Route = { name: 'today' };
@@ -233,6 +234,28 @@ function Insisto() {
     });
   }
 
+  async function renameStep(taskId: string, stepId: string, expected: string, replacement: string) {
+    // Unlike a repeated checkbox tap, an editor must never interpret a skipped write as success.
+    if (mutationBusy.current) throw new Error('Another change is saving. Try again in a moment.');
+    await action(async () => {
+      const prior = verifiedFollowup(current.current, taskId, Date.now());
+      const editing = { kind: 'renaming', taskId } as const;
+      setStepFeedback(editing);
+      setNotice('');
+      try {
+        const next = await engine.renameNextStep(taskId, stepId, expected, replacement);
+        const alert = updatedFollowup(prior, verifiedFollowup(next, taskId, Date.now()));
+        showSnapshot(next);
+        setStepFeedback(previous => previous === editing ? (alert && { kind: 'updated', alert }) : previous);
+      } catch (error) {
+        const latest = await engine.inspectTask(taskId).catch(() => null);
+        if (latest) showSnapshot(latest);
+        setStepFeedback(previous => previous === editing ? undefined : previous);
+        throw error;
+      }
+    });
+  }
+
   function archive(id: string) {
     void action(async () => {
       showSnapshot(await engine.archive(id));
@@ -297,11 +320,12 @@ function Insisto() {
   } else {
     const task = route.name === 'detail' ? snapshot.tasks.find(item => item.id === route.id) : undefined;
     screen = task ?
-      <DetailScreen {...shared} snapshot={snapshot} task={task} onBack={() => navigate(today)}
+      <DetailScreen key={task.id} {...shared} snapshot={snapshot} task={task} onBack={() => navigate(today)}
         notice={stepFeedback?.kind === 'failed' && stepFeedback.taskId === task.id ? stepFeedback.message : notice}
         savingStepId={stepFeedback?.kind === 'saving' && stepFeedback.taskId === task.id ? stepFeedback.stepId : undefined}
         updatedFollowup={stepFeedback?.kind === 'updated' ? stepFeedback.alert : undefined}
         onStepChecked={(id, checked) => checkStep(task.id, id, checked)}
+        onRenameStep={(id, expected, replacement) => renameStep(task.id, id, expected, replacement)}
         onEdit={() => navigate({ name: 'edit', id: task.id })} onDone={() => done(task.id)} /> :
       <TodayScreen {...shared} snapshot={snapshot} recentlyCompletedId={completion?.id} onAdd={() => navigate({ name: 'edit' })}
         onArchive={archive} onOpenArchive={() => navigate({ name: 'archived' })}

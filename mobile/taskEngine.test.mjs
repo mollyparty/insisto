@@ -854,3 +854,130 @@ test('Math edits retain intent after a native readback failure and respect the o
   await createTaskEngine(deps).refresh();
   assert.equal(state.scheduled.length, adds);
 });
+
+test('a smaller Chemistry step preserves the full task and replaces only its exact pending follow-up', async () => {
+  const { engine, state, chemistry, math } = await mathAndChemistry();
+  const before = structuredClone(state.requests);
+  const adds = state.scheduled.length;
+  const step = chemistry.checklist[0];
+  const text = 'Read the first page of your chapter 4 notes';
+  const result = await engine.renameNextStep(chemistry.id, step.id, step.text, `  ${text}  `);
+  const expected = { ...chemistry, checklist: [{ ...step, text }, ...chemistry.checklist.slice(1)] };
+  assert.deepEqual(result.tasks, [expected, math]);
+  assert.deepEqual(state.saved, [expected, math]);
+  const followup = before.find(row => row.taskId === chemistry.id && row.kind === 'followup');
+  const replacement = { ...followup, body: `Next: ${text}` };
+  assert.deepEqual(result.pending.filter(row => row.id === followup.id), [replacement]);
+  assert.deepEqual(result.pending.filter(row => row.id !== followup.id), before.filter(row => row.id !== followup.id));
+  assert.deepEqual(state.scheduled.slice(adds), [replacement]);
+  assert.deepEqual(state.cancelled, []);
+});
+
+test('undoing a scoped rename preserves other checklist edits and declines newer wording', async () => {
+  const { engine, state, deps, math } = await mathAndChemistry();
+  const [, target, later] = math.checklist;
+  await engine.setStepChecked(math.id, math.checklist[0].id, true);
+  const smaller = 'Solve one practice problem';
+  await engine.renameNextStep(math.id, target.id, target.text, smaller);
+  const edited = (await engine.editMath(math.id, editLabel(math, later.id, 'Check the first answer', { important: true })))
+    .tasks.find(task => task.id === math.id);
+  const undo = await engine.renameNextStep(math.id, target.id, smaller, target.text);
+  const restored = undo.tasks.find(task => task.id === math.id);
+  assert.deepEqual(restored, { ...edited, checklist: [edited.checklist[0], target, edited.checklist[2]] });
+  assert.equal(restored.checklist[0].checked, true);
+  assert.equal(restored.important, true);
+  assert.equal(restored.checklist[2].text, 'Check the first answer');
+  assert.equal(undo.pending.find(row => row.taskId === math.id && row.kind === 'followup').body, `Next: ${target.text}`);
+
+  const renamed = await engine.renameNextStep(math.id, target.id, target.text, smaller);
+  const current = renamed.tasks.find(task => task.id === math.id);
+  await engine.editMath(math.id, editLabel(current, target.id, 'Solve the last example'));
+  const count = countMutations(deps, state);
+  const before = count();
+  await assert.rejects(engine.renameNextStep(math.id, target.id, smaller, target.text), /next step changed/i);
+  assert.deepEqual(count(), before);
+});
+
+test('a stale or blank rename never writes, including rapid saves, a newer checkoff or completion', async () => {
+  const { engine, state, deps, chemistry } = await mathAndChemistry();
+  const [first, second] = chemistry.checklist;
+  const count = countMutations(deps, state);
+  const before = count();
+  await assert.rejects(engine.renameNextStep(chemistry.id, first.id, first.text, '   '), /enter a smaller step/i);
+  await assert.rejects(engine.renameNextStep(chemistry.id, second.id, second.text, 'Read one page'), /next step changed/i);
+  await assert.rejects(engine.renameNextStep('missing', first.id, first.text, 'Read one page'), /no longer available/i);
+  assert.deepEqual(count(), before);
+
+  const rename = () => engine.renameNextStep(chemistry.id, first.id, first.text, 'Read one page');
+  const rapid = await Promise.allSettled([rename(), rename()]);
+  assert.equal(rapid[0].status, 'fulfilled');
+  assert.match(rapid[1].reason.message, /next step changed/i);
+  assert.deepEqual(count(), { writes: 1, adds: before.adds + 1, removes: before.removes });
+  await engine.setStepChecked(chemistry.id, first.id, true);
+  const checked = count();
+  await assert.rejects(engine.renameNextStep(chemistry.id, first.id, 'Read one page', first.text), /next step changed/i);
+  assert.deepEqual(count(), checked);
+  await engine.complete(chemistry.id);
+  const completed = count();
+  await assert.rejects(engine.renameNextStep(chemistry.id, second.id, second.text, 'One problem'), /task is complete/i);
+  assert.deepEqual(count(), completed);
+});
+
+test('a failed rename can be retried, and a lost acknowledgement is confirmed before native replacement', async () => {
+  const { engine, deps, state, chemistry } = await mathAndChemistry();
+  const first = chemistry.checklist[0];
+  const smaller = 'Circle one key term';
+  const original = structuredClone(state.requests);
+  const write = deps.write;
+  const rename = () => engine.renameNextStep(chemistry.id, first.id, first.text, smaller);
+  deps.write = async () => { throw Error('Storage unavailable'); };
+  await assert.rejects(rename(), /try again/i);
+  assert.deepEqual(state.saved[0], chemistry);
+  assert.deepEqual(state.requests, original);
+  deps.write = async rows => { await write(rows); throw Error('Lost acknowledgement'); };
+  const accepted = await rename();
+  assert.equal(accepted.tasks[0].checklist[0].text, smaller);
+  assert.equal(accepted.pending.find(row => row.taskId === chemistry.id && row.kind === 'followup').body, `Next: ${smaller}`);
+});
+
+test('a saved rename respects the deadline, absent request, disabled permission and unverified readback', async t => {
+  for (const scenario of ['deadline', 'absent', 'permission off', 'readback']) {
+    await t.test(scenario, async () => {
+      const { engine, deps, state, chemistry, math } = await mathAndChemistry();
+      const first = chemistry.checklist[0];
+      const smaller = 'Read one paragraph';
+      const original = structuredClone(state.requests);
+      const follow = original.find(row => row.taskId === chemistry.id && row.kind === 'followup');
+      const adds = state.scheduled.length;
+      if (scenario === 'deadline') state.now = follow.dueAt - FOLLOWUP_GUARD_MS;
+      if (scenario === 'absent') state.requests = state.requests.filter(row => row.id !== follow.id);
+      if (scenario === 'permission off') state.permission = 'settings';
+      if (scenario === 'readback') {
+        const schedule = deps.queue.schedule;
+        deps.queue.schedule = async plan => {
+          await schedule(plan);
+          deps.queue.pending = async () => { throw Error('Queue readback unavailable'); };
+          return plan.id;
+        };
+      }
+      const result = await engine.renameNextStep(chemistry.id, first.id, first.text, smaller);
+      assert.equal(result.tasks[0].checklist[0].text, smaller);
+      assert.deepEqual(state.saved[1], math);
+      assert.deepEqual(state.requests.filter(row => row.id !== follow.id), original.filter(row => row.id !== follow.id));
+      if (scenario === 'readback') {
+        assert.equal(result.pending, null);
+        assert.ok(result.issues['*']);
+        assert.deepEqual(state.scheduled.slice(adds), [{ ...follow, body: `Next: ${smaller}` }]);
+      } else {
+        assert.equal(state.scheduled.length, adds);
+        if (scenario === 'permission off') {
+          assert.equal(result.permission, 'settings');
+          assert.deepEqual(state.cancelled, [follow.id]);
+        } else {
+          assert.match(result.issues[chemistry.id], /unverified/i);
+          assert.deepEqual(state.cancelled, []);
+        }
+      }
+    });
+  }
+});

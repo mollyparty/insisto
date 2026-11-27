@@ -5,6 +5,7 @@ import { sameFollowup, verifiedFollowup } from './progressFeedback';
 import { Button, colors, formatAlertTime, styles } from './ui';
 import { BrandLockup } from './BrandLockup';
 import { CompletedTaskActions } from './CompletedTaskActions';
+import { SmallerStep } from './SmallerStep';
 import { useReducedMotion } from './useReducedMotion';
 
 type CommonProps = {
@@ -34,6 +35,7 @@ type DetailProps = CommonProps & {
   onEdit: () => void;
   onDone: () => void;
   onStepChecked: (stepId: string, checked: boolean) => void;
+  onRenameStep: (stepId: string, expectedLabel: string, nextLabel: string) => Promise<void>;
 };
 
 const todayDate = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -114,6 +116,24 @@ function CompletedLabel() {
   </Text>;
 }
 
+function RecentCompletion({ reducedMotion, completedAt }: { reducedMotion: boolean; completedAt: number }) {
+  const [settled] = useState(() => new Animated.Value(1));
+  const played = useRef(false);
+  useEffect(() => {
+    // Search or a later refresh can mount this same row again.
+    if (reducedMotion || played.current || Date.now() - completedAt > 1500) return;
+    played.current = true;
+    settled.setValue(0);
+    const reveal = Animated.timing(settled, { toValue: 1, duration: 220, useNativeDriver: true });
+    reveal.start();
+    return () => { reveal.stop(); settled.setValue(1); };
+  }, [reducedMotion, completedAt, settled]);
+  return <Animated.View style={{
+    opacity: settled.interpolate({ inputRange: [0, 1], outputRange: [0.78, 1] }),
+    transform: [{ translateY: settled.interpolate({ inputRange: [0, 1], outputRange: [3, 0] }) }],
+  }}><CompletedLabel /></Animated.View>;
+}
+
 function ResumeStep({ label, reducedMotion }: { label: string; reducedMotion: boolean }) {
   const [opacity] = useState(() => new Animated.Value(1));
   const previous = useRef(label);
@@ -158,7 +178,7 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, reducedMotion, 
       {showDate && <Text style={[s.timing, featured && s.onDark]}>
         {task.important ? 'Important · ' : ''}{otherDate.format(task.reminderAt)}
       </Text>}
-      {done ? <CompletedLabel /> : canContinue ? (
+      {done ? (featured ? <RecentCompletion reducedMotion={reducedMotion} completedAt={task.completedAt} /> : <CompletedLabel />) : canContinue ? (
         <View style={s.resumeFooter}>
           <View style={s.resumeTiming}><ReminderTiming task={task} snapshot={snapshot} now={now} light continuing /></View>
           <View style={s.continueCue}>
@@ -327,7 +347,7 @@ export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: Arc
   );
 }
 
-export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, updatedFollowup, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked }: DetailProps) {
+export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, updatedFollowup, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked, onRenameStep }: DetailProps) {
   const done = task.completedAt !== null;
   const issue = [snapshot.issues['*'], snapshot.issues[task.id]].filter(Boolean).join(' ');
   const checklist = task.checklist ?? [];
@@ -338,6 +358,7 @@ export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, 
   const followupConfirmed = confirmed.some(alert => alert.kind === 'followup');
   const { width, fontScale } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const heading = useRef<ComponentRef<typeof Text>>(null);
   const [opacity] = useState(() => new Animated.Value(1));
   const previous = useRef({ taskId: task.id, stepId: current?.id });
   useEffect(() => {
@@ -354,13 +375,14 @@ export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, 
   }, [task.id, current?.id, current?.text, done, reducedMotion, opacity]);
   return (
     <View style={styles.page}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled">
         <View style={s.topLine}>
           <Button title="‹  Today" accessibilityLabel="Back to Today" variant="link" onPress={onBack} />
           {!done && <Button title="Edit task" variant="link" onPress={onEdit} disabled={busy} />}
         </View>
         <View style={[s.priorityCard, done && s.completedCard]}>
-          <Text accessibilityRole="header" style={[s.priorityTitle, !done && s.onDark]}>{task.title}</Text>
+          <Text ref={heading} accessible accessibilityRole="header" style={[s.priorityTitle, !done && s.onDark]}>{task.title}</Text>
           {done ? <CompletedLabel /> : <>
             {(!!action || checklist.length > 0) && <View style={s.nextBlock}>
               <Text style={s.nextLabel}>{action ? 'Next step' : 'Checklist'}</Text>
@@ -370,6 +392,8 @@ export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, 
             </View>}
             <ReminderTiming task={task} snapshot={snapshot} now={now} confirmed={confirmed} updated={updatedFollowup} light detail />
           </>}
+          <SmallerStep key={task.id} current={done ? undefined : current} heading={heading}
+            busy={busy} reducedMotion={reducedMotion} onRenameStep={onRenameStep} />
         </View>
         <StatusMessage message={notice} />
         <RetryNotice issue={issue} busy={busy} onRetry={onRetry} />

@@ -41,6 +41,7 @@ function loadScreenModule(file) {
   return exports;
 }
 modules['./ui'] = loadScreenModule('./ui');
+modules['./SmallerStep'] = loadScreenModule('./SmallerStep');
 modules['./CompletedTaskActions'] = loadScreenModule('./CompletedTaskActions');
 const { TodayScreen, DetailScreen } = loadScreenModule('./TaskScreens');
 const { colors } = modules['./ui'];
@@ -68,6 +69,18 @@ function textStyles(element, onText) {
   visit(element);
   return labels;
 }
+
+test('Detail offers to make only an open checklist’s next step smaller', () => {
+  const now = Date.now();
+  const task = { id: 'chem', title: 'Study for chemistry', completedAt: null, reminderAt: now,
+    checklist: engine.freshChemistryChecklist() };
+  const props = { now, busy: false, notice: '', snapshot: { tasks: [task], issues: {}, pending: [], permission: 'allowed' } };
+  const hasEntry = value => textStyles(DetailScreen({ ...props, task: value })).has('Make this step smaller');
+  assert.ok(hasEntry(task));
+  assert.equal(hasEntry({ ...task, completedAt: now }), false);
+  assert.equal(hasEntry({ ...task, checklist: task.checklist.map(step => ({ ...step, checked: true })) }), false);
+  assert.equal(hasEntry({ ...task, checklist: undefined, firstStep: 'Read a page' }), false);
+});
 
 test('open cards stay cobalt and completed tasks keep neutral surfaces, completion cues and order', () => {
   const now = Date.now();
