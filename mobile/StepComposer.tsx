@@ -1,24 +1,8 @@
 import { useState, type ComponentRef, type RefObject } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { freshChemistryChecklist, freshMathChecklist, type ChecklistStep } from './taskEngine';
+import type { ChecklistStep } from './taskEngine';
+import { suggestionsFor } from './checklistSuggestions';
 import { colors } from './ui';
-
-const prepared = [
-  { subject: /\b(?:chemistry|chem)\b/i, steps: freshChemistryChecklist().map(step => ({ ...step, id: 'chemistry-' + step.id })) },
-  { subject: /\b(?:mathematics|maths?)\b/i, steps: freshMathChecklist().map(step => ({ ...step, id: 'math-' + step.id })) },
-];
-
-function suggestionsFor(title: string, query: string, added: readonly ChecklistStep[]) {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const context = prepared.filter(group => group.subject.test(title) || group.subject.test(query));
-  if (!context.length && !terms.length) return [];
-  return (context.length ? context : prepared).flatMap(({ subject, steps }) => {
-    const words = terms.filter(term => !subject.test(term));
-    return steps.filter(step =>
-      words.every(word => step.text.toLowerCase().includes(word)) &&
-      !added.some(row => row.id === step.id || row.text.trim().toLowerCase() === step.text.toLowerCase()));
-  });
-}
 
 type Props = {
   title: string;
