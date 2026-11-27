@@ -17,7 +17,12 @@ type Props = {
 export function CompletedTaskActions({ children, id, title, featured, busy, open, reducedMotion, onReveal, onArchive }: Props) {
   const { fontScale, width } = useWindowDimensions();
   const actionWidth = Math.min(Math.max(96, 84 * fontScale), (width - 44) * 0.5);
+  const stackActions = (width - 44 - actionWidth) / fontScale < 160;
   const [offset] = useState(() => new Animated.Value(0));
+  // Keep the title and completion cue in view as the trailing action is uncovered.
+  const contentInset = useMemo(() => offset.interpolate({
+    inputRange: [-actionWidth, 0], outputRange: [actionWidth, 0], extrapolate: 'clamp',
+  }), [offset, actionWidth]);
   const start = useRef(0);
   const settle = useCallback((revealed: boolean) => {
     const target = revealed ? -actionWidth : 0;
@@ -66,29 +71,33 @@ export function CompletedTaskActions({ children, id, title, featured, busy, open
       </View>
       <Animated.View {...pan.panHandlers} style={[s.foreground, featured ? s.featured : s.ordinary,
         { transform: [{ translateX: offset }] }]}>
-        <View style={s.content}>{children}</View>
-        <Pressable accessibilityRole="button" accessibilityLabel={`${open ? 'Hide' : 'Show'} actions for ${title}`}
-          accessibilityState={{ expanded: open, disabled: busy }} disabled={busy}
-          onPress={() => onReveal(open ? null : id)} style={({ pressed }) => [s.toggle, pressed && s.pressed]}>
-          <Text style={[s.actionLabel, featured && s.light]}>{open ? 'Close' : 'Actions'}</Text>
-        </Pressable>
+        <Animated.View style={[!stackActions && s.horizontal, { marginLeft: contentInset }]}>
+          <View style={!stackActions && s.content}>{children}</View>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${open ? 'Hide' : 'Show'} actions for ${title}`}
+            accessibilityState={{ expanded: open, disabled: busy }} disabled={busy}
+            onPress={() => onReveal(open ? null : id)}
+            style={({ pressed }) => [s.toggle, stackActions && s.stackedToggle, pressed && s.pressed]}>
+            <Text style={s.actionLabel}>{open ? 'Close' : 'Actions'}</Text>
+          </Pressable>
+        </Animated.View>
       </Animated.View>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  clip: { overflow: 'hidden' },
+  clip: { overflow: 'hidden', backgroundColor: colors.surface },
   rounded: { borderRadius: 20 },
   shelf: { position: 'absolute', right: 0, top: 0, bottom: 0, backgroundColor: colors.accent },
   archive: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 6 },
   archiveText: { color: colors.paper, fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  foreground: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  featured: { backgroundColor: colors.ink, paddingHorizontal: 21 },
-  ordinary: { backgroundColor: colors.paper, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  foreground: { backgroundColor: colors.surface, paddingHorizontal: 16 },
+  horizontal: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  featured: { paddingHorizontal: 21 },
+  ordinary: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   content: { flex: 1 },
   toggle: { minHeight: 44, minWidth: 44, flexShrink: 1, maxWidth: '38%', justifyContent: 'center', alignItems: 'center' },
+  stackedToggle: { alignSelf: 'flex-start', maxWidth: '100%' },
   actionLabel: { color: colors.accent, fontSize: 15, fontWeight: '600' },
-  light: { color: colors.paper },
   pressed: { opacity: 0.68 },
 });

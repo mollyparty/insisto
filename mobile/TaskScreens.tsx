@@ -91,11 +91,18 @@ function ReminderTiming({ task, snapshot, now, light = false, detail = false, co
   })}</View>;
 }
 
+function CompletedLabel() {
+  return <Text accessibilityLabel="Completed" style={s.status}>
+    <Text style={s.completionCheck}>✓</Text> Completed
+  </Text>;
+}
+
 function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = false }: {
   task: Task; snapshot: Snapshot; now: number; onOpen: (id: string) => void;
   onArchive: (id: string) => void; busy: boolean; featured?: boolean;
 }) {
   const done = task.completedAt !== null;
+  const openHighlight = featured && !done;
   const action = !done && nextAction(task);
   const issue = snapshot.issues[task.id];
   const showDate = !done && new Date(task.reminderAt).toDateString() !== new Date(now).toDateString();
@@ -107,7 +114,7 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = fals
       }}
       style={({ pressed }) => [done ? (featured ? s.featuredBody : s.completedBody) :
         featured ? s.priorityCard : s.row, pressed && s.pressed]}>
-      <Text style={[featured ? s.priorityTitle : s.rowTitle, featured && s.onDark]}>{task.title}</Text>
+      <Text style={[openHighlight ? s.priorityTitle : s.rowTitle, openHighlight && s.onDark]}>{task.title}</Text>
       {!!action && (featured ? (
         <View style={s.nextBlock}>
           <Text style={s.nextLabel}>Next step</Text>
@@ -117,9 +124,9 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = fals
       {showDate && <Text style={[s.timing, featured && s.onDark]}>
         {task.important ? 'Important · ' : ''}{otherDate.format(task.reminderAt)}
       </Text>}
-      {done ? <Text style={[s.timing, featured && s.onDark]}>✓ Completed</Text> :
+      {done ? <CompletedLabel /> :
         <ReminderTiming task={task} snapshot={snapshot} now={now} light={featured} />}
-      {!!issue && <Text style={[s.status, featured && s.onDark]}>
+      {!!issue && <Text style={[s.status, openHighlight && s.onDark]}>
         {done ? 'Alert cleanup needs attention' : 'Reminders need attention'}
       </Text>}
     </Pressable>
@@ -310,8 +317,8 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
           {!done && <Button title="Edit task" variant="link" onPress={onEdit} disabled={busy} />}
         </View>
         <View style={[s.priorityCard, done && s.completedCard]}>
-          <Text accessibilityRole="header" style={[s.priorityTitle, s.onDark]}>{task.title}</Text>
-          {done ? <Text style={s.nextLabel}>✓ Completed</Text> : <>
+          <Text accessibilityRole="header" style={[s.priorityTitle, !done && s.onDark]}>{task.title}</Text>
+          {done ? <CompletedLabel /> : <>
             {!!action && <View style={s.nextBlock}>
               <Text style={s.nextLabel}>Next step</Text>
               <Animated.View style={[{ opacity }, current && width / fontScale < 375 && { minHeight: 56 * fontScale }]}>
@@ -391,7 +398,8 @@ const s = StyleSheet.create({
   timing: { color: colors.muted, fontSize: 15, fontVariant: ['tabular-nums'] },
   checklistHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between',
     alignItems: 'baseline', columnGap: 12, rowGap: 4, paddingBottom: 6 },
-  completedCard: { backgroundColor: colors.ink },
+  completedCard: { backgroundColor: colors.surface },
+  completionCheck: { color: colors.success, fontWeight: '700' },
   featuredBody: { minHeight: 56, paddingVertical: 21, gap: 8 },
   completedBody: { minHeight: 56, paddingVertical: 14, gap: 4 },
   priorityTitle: { color: colors.ink, fontSize: 29, fontWeight: '700', letterSpacing: -0.4 },

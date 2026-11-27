@@ -12,7 +12,7 @@ import * as engine from './taskEngine.ts';
 const native = {
   View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
   StyleSheet: { create: styles => styles, hairlineWidth: 1 },
-  Animated: { View: 'AnimatedView', Value: class {} },
+  Animated: { View: 'AnimatedView', Value: class { interpolate() { return 0; } } },
   PanResponder: { create: () => ({ panHandlers: {} }) },
   useWindowDimensions: () => ({ width: 393, fontScale: 1 }),
 };
@@ -44,48 +44,56 @@ modules['./CompletedTaskActions'] = loadScreenModule('./CompletedTaskActions');
 const { TodayScreen, DetailScreen } = loadScreenModule('./TaskScreens');
 const { colors } = modules['./ui'];
 
-function surfaces(element) {
+function textStyles(element) {
   const labels = new Map();
-  function visit(node, background) {
+  function visit(node, backgroundColor, color) {
     if (typeof node === 'string') {
-      labels.set(node, background);
+      labels.set(node.trim(), { backgroundColor, color });
       return;
     }
     if (!isValidElement(node)) return;
     if (typeof node.type === 'function') {
-      visit(node.type(node.props), background);
+      visit(node.type(node.props), backgroundColor, color);
       return;
     }
     const { style, children } = node.props;
     const layers = typeof style === 'function' ? style({ pressed: false }) : style;
-    const effective = Object.assign({}, ...[layers].flat(Infinity)).backgroundColor ?? background;
-    Children.forEach(children, child => visit(child, effective));
+    const resolved = Object.assign({}, ...[layers].flat(Infinity));
+    Children.forEach(children, child =>
+      visit(child, resolved.backgroundColor ?? backgroundColor, resolved.color ?? color));
   }
   visit(element);
   return labels;
 }
 
-test('open cards match Add task while ordinary rows and completion keep their own surfaces and order', () => {
+test('open cards stay cobalt and completed tasks keep neutral surfaces, completion cues and order', () => {
   const now = Date.now();
   const make = (title, important, completedAt) => ({ id: title, title, important, completedAt, reminderAt: now });
   const highlighted = make('Exam', true, null);
   const ordinary = make('Bag', false, null);
   const recent = make('Receipt', true, now);
   const older = make('Reading', false, now - 1000);
-  const snapshot = { tasks: [recent, ordinary, older, highlighted], permission: 'allowed', pending: [], issues: {} };
+  const oldest = make('Poster', false, now - 2000);
+  const snapshot = { tasks: [oldest, recent, ordinary, older, highlighted], permission: 'allowed', pending: [], issues: {} };
   const props = { snapshot, now, busy: false, notice: '', recentlyCompletedId: recent.id };
-  const today = surfaces(TodayScreen(props));
-  const primary = today.get('Add task');
-  assert.equal(primary, colors.accent);
-  assert.equal(today.get(highlighted.title), primary);
-  assert.equal(today.get(ordinary.title), colors.paper);
-  assert.equal(today.get(recent.title), colors.ink);
-  assert.equal(today.get(older.title), colors.paper);
+  const today = textStyles(TodayScreen(props));
+  assert.equal(today.get('Add task').backgroundColor, colors.accent);
+  assert.equal(today.get(highlighted.title).backgroundColor, colors.accent);
+  assert.equal(today.get(ordinary.title).backgroundColor, colors.paper);
+  assert.deepEqual(today.get('Archive'), { backgroundColor: colors.accent, color: colors.paper });
+  function assertCompletion(labels, task) {
+    assert.deepEqual(labels.get(task.title), { backgroundColor: colors.surface, color: colors.ink });
+    assert.deepEqual(labels.get('✓'), { backgroundColor: colors.surface, color: colors.success });
+    assert.deepEqual(labels.get('Completed'), { backgroundColor: colors.surface, color: colors.muted });
+  }
+  for (const task of [recent, older, oldest]) {
+    assertCompletion(today, task);
+    assertCompletion(textStyles(DetailScreen({ ...props, task })), task);
+  }
   assert.deepEqual([...today.keys()].filter(label => snapshot.tasks.some(task => task.title === label)),
-    [highlighted.title, ordinary.title, recent.title, older.title]);
-  for (const task of [highlighted, ordinary, recent]) {
-    const detail = surfaces(DetailScreen({ ...props, task }));
-    assert.equal(detail.get(task.title), task.completedAt === null ? primary : colors.ink);
+    [highlighted.title, ordinary.title, recent.title, older.title, oldest.title]);
+  for (const task of [highlighted, ordinary]) {
+    assert.equal(textStyles(DetailScreen({ ...props, task })).get(task.title).backgroundColor, colors.accent);
   }
 });
 
@@ -102,13 +110,13 @@ test('the saved next step advances even when its updated follow-up cannot be ver
   };
   const snapshot = { tasks: [task], permission: 'allowed', pending: [followup], issues: {} };
   const props = { now, task, snapshot, busy: false, notice: '' };
-  assert.ok(surfaces(TodayScreen(props)).has('Review chapter 4 notes'));
-  assert.ok(surfaces(DetailScreen(props)).has('Follow-up with this step'));
+  assert.ok(textStyles(TodayScreen(props)).has('Review chapter 4 notes'));
+  assert.ok(textStyles(DetailScreen(props)).has('Follow-up with this step'));
 
   const progressed = { ...task, checklist: checklist.map((step, i) => ({ ...step, checked: i === 0 })) };
   const stale = { ...snapshot, tasks: [progressed], issues: { chemistry: 'Retry reminders.' } };
-  assert.ok(surfaces(TodayScreen({ ...props, snapshot: stale })).has('Do five practice problems'));
-  const detail = state => surfaces(DetailScreen({ ...props, task: progressed, snapshot: state }));
+  assert.ok(textStyles(TodayScreen({ ...props, snapshot: stale })).has('Do five practice problems'));
+  const detail = state => textStyles(DetailScreen({ ...props, task: progressed, snapshot: state }));
   assert.equal(detail(stale).has('Follow-up with this step'), false);
   const updated = { ...stale, issues: {}, pending: [{ ...followup, body: 'Next: Do five practice problems' }] };
   assert.ok(detail(updated).has('Follow-up with this step'));

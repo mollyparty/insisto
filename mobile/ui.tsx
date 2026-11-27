@@ -4,6 +4,7 @@ export const colors = {
   ink: '#141414',
   paper: '#EEF0F2',
   accent: '#06469F',
+  success: '#426A52',
   muted: '#49515A',
   line: '#B5BBC2',
   controlLine: '#77818A',
