@@ -8,9 +8,11 @@ import {
 } from './taskEngine';
 import { Button, colors } from './ui';
 import { StepComposer } from './StepComposer';
+import { identifyReusedChecklist, newDraft, type ChecklistSeed } from './taskDraft';
 
 type Props = {
   task?: Task;
+  reuseChecklist?: ChecklistSeed;
   onSave: (draft: TaskDraft) => Promise<void>;
   onSaveChecklistEdit: (patch: ChecklistEditPatch) => Promise<void>;
   onCancel: () => void;
@@ -19,12 +21,6 @@ type Props = {
 
 type Picker = 'date' | 'time';
 type FormError = { field: 'title' | 'time' | 'save'; message: string } | { field: 'step'; id: string; message: string };
-
-function newDraft(): TaskDraft {
-  const initial = new Date(Date.now() + 60 * 60 * 1000);
-  initial.setSeconds(0, 0);
-  return { title: '', reminderAt: initial.getTime(), important: false, followUp: true, firstStep: '', shortTest: false };
-}
 
 function dateLabel(timestamp: number) {
   return new Date(timestamp).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -60,14 +56,14 @@ function appendStep(draft: TaskDraft, step: ChecklistStep): TaskDraft {
   return { ...draft, checklistTemplate: 'composed', checklist: [...rows, step] };
 }
 
-export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }: Props) {
+export function TaskEditor({ task, reuseChecklist, onSave, onSaveChecklistEdit, onCancel, busy }: Props) {
   // App keys the editor by task ID. Refreshes must not move the starting point of an edit.
   const [opening] = useState<TaskDraft | undefined>(() => task && {
     title: task.title, reminderAt: task.reminderAt, important: task.important, followUp: task.followUp,
     firstStep: task.firstStep, shortTest: task.shortTest, checklistTemplate: task.checklistTemplate,
     checklist: task.checklist?.map(step => ({ ...step })),
   });
-  const [draft, setDraft] = useState<TaskDraft>(() => opening ?? newDraft());
+  const [draft, setDraft] = useState<TaskDraft>(() => opening ?? newDraft(reuseChecklist));
   const previousStepCount = useRef(draft.checklist?.length ?? 0);
   useEffect(() => {
     const steps = draft.checklist ?? [];
@@ -194,7 +190,7 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
       if (opening?.checklistTemplate) {
         await onSaveChecklistEdit(createChecklistEditPatch(opening, result));
       } else {
-        await onSave(result);
+        await onSave(reuseChecklist ? identifyReusedChecklist(result, randomUUID) : result);
       }
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'Couldn’t save the task. Please try again.';

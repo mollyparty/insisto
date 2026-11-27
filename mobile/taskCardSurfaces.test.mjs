@@ -82,6 +82,27 @@ test('Detail offers to make only an open checklist’s next step smaller', () =>
   assert.equal(hasEntry({ ...task, checklist: undefined, firstStep: 'Read a page' }), false);
 });
 
+test('only completed checklists offer an action to start a fresh draft', () => {
+  const now = Date.now();
+  const task = { id: 'math', title: 'Math', completedAt: now, reminderAt: now, checklist: engine.freshMathChecklist() };
+  let opened = 0;
+  const props = { now, busy: false, notice: '', snapshot: { tasks: [task], issues: {}, pending: [], permission: 'allowed' },
+    onReuse: () => { opened += 1; } };
+  function buttonsFor(value) {
+    const actions = [];
+    textStyles(DetailScreen({ ...props, task: value }), (label, buttons) => {
+      if (label === 'Use this checklist again') actions.push(...buttons);
+    });
+    return actions;
+  }
+  const actions = buttonsFor(task);
+  assert.equal(actions.length, 1);
+  actions[0].props.onPress();
+  assert.equal(opened, 1);
+  assert.equal(buttonsFor({ ...task, completedAt: null }).length, 0);
+  assert.equal(buttonsFor({ ...task, checklist: undefined }).length, 0);
+});
+
 test('open cards stay cobalt and completed tasks keep neutral surfaces, completion cues and order', () => {
   const now = Date.now();
   const make = (title, important, completedAt) => ({ id: title, title, important, completedAt, reminderAt: now });

@@ -9,6 +9,11 @@ Use a disposable task for the interaction check and a fresh task for each timed 
 3. **Delivery.** Create fresh Chemistry with follow-up and **Short test timing** enabled. In **Today → More options → Scheduled requests**, capture the initial request and the follow-up’s body, Task ID, Request ID, and full Due UTC. Return to Chemistry, save the smaller wording well before the follow-up cutoff, then reopen the inspector. Require exactly one Chemistry follow-up with its revised body and identical IDs and Due UTC. The edit must leave a still-pending initial alone. Lock ahead of the follow-up and observe through its deadline plus 15 seconds. Count the revised alert and tap it to verify the task and wording. Record actual delivery separately from queue readback.
 4. **Early Done.** Schedule an unrelated control reminder later than the observation window. Create fresh Chemistry with the same short timing and record the Chemistry follow-up’s exact Due UTC and both tasks’ IDs. Complete Chemistry before that deadline. Refresh the read-only inspector and confirm that Chemistry’s requests are gone while the control retains its ID and time. Relock through the original Chemistry deadline plus 15 seconds. Record the end of the quiet window and any alert actually seen.
 
+## Use this checklist again
+
+1. Save a smaller step on disposable Chemistry, check off that step, then mark the task done. Record the completed checklist and the current scheduled requests. Open completed Detail and tap **Use this checklist again**. The Add Task form should contain the saved title and edited labels. Change one label, tap **Cancel**, and compare the original checklist and queue.
+2. Reopen reuse, personalize the title, choose a fresh reminder, and tap **Save** once. Open the new task. Compare its unchecked steps, new task and request IDs, and newly chosen reminder with the original. Reopen the completed source and check its original wording and checkmarks. Only the new task should have gained scheduled requests.
+
 ## Continue on Today
 
 Compare `feature/continue-on-today` (port 8081) with the frozen `0b2cfb8` build (port 8084). Record the full commit and tester. The prior build was reported to look good on the iPhone; its appearance is the baseline for this check.

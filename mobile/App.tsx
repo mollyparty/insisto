@@ -4,6 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import Diagnostics from './Diagnostics';
 import { TaskEditor } from './TaskEditor';
+import type { ChecklistSeed } from './taskDraft';
 import { ArchivedScreen, DetailScreen, TodayScreen } from './TaskScreens';
 import { TaskQueueStatus } from './TaskQueueStatus';
 import { Button } from './ui';
@@ -11,7 +12,11 @@ import { engine, readTaskTap, requestTaskPermission } from './taskNative';
 import type { ChecklistEditPatch, NativePending, Snapshot, TaskDraft } from './taskEngine';
 import { completionMessage, updatedFollowup, verifiedFollowup } from './progressFeedback';
 
-type Route = { name: 'today' | 'archived' | 'permission' | 'diagnostics' | 'queue' } | { name: 'detail'; id: string } | { name: 'edit'; id?: string };
+type Route =
+  | { name: 'today' | 'archived' | 'permission' | 'diagnostics' | 'queue' }
+  | { name: 'detail'; id: string }
+  | { name: 'edit'; id?: string }
+  | { name: 'reuse'; sourceId: string; seed: ChecklistSeed };
 type Tap = NonNullable<ReturnType<typeof readTaskTap>>;
 type StepFeedback =
   | { kind: 'saving'; taskId: string; stepId: string }
@@ -313,10 +318,13 @@ function Insisto() {
         setRoute(today); setNotice('Task saved. You can enable notifications from Today.');
       }} />
     </ScrollView>;
-  } else if (route.name === 'edit') {
-    const task = snapshot.tasks.find(item => item.id === route.id);
-    screen = <TaskEditor key={route.id ?? 'new'} task={task} busy={busy} onSave={save} onSaveChecklistEdit={saveChecklistEdit}
-      onCancel={() => navigate(task ? { name: 'detail', id: task.id } : today)} />;
+  } else if (route.name === 'edit' || route.name === 'reuse') {
+    const task = route.name === 'edit' ? snapshot.tasks.find(item => item.id === route.id) : undefined;
+    const returnId = route.name === 'reuse' ? route.sourceId : task?.id;
+    screen = <TaskEditor key={route.name === 'reuse' ? `reuse:${route.sourceId}` : route.id ?? 'new'}
+      task={task} reuseChecklist={route.name === 'reuse' ? route.seed : undefined}
+      busy={busy} onSave={save} onSaveChecklistEdit={saveChecklistEdit}
+      onCancel={() => navigate(returnId ? { name: 'detail', id: returnId } : today)} />;
   } else {
     const task = route.name === 'detail' ? snapshot.tasks.find(item => item.id === route.id) : undefined;
     screen = task ?
@@ -326,6 +334,11 @@ function Insisto() {
         updatedFollowup={stepFeedback?.kind === 'updated' ? stepFeedback.alert : undefined}
         onStepChecked={(id, checked) => checkStep(task.id, id, checked)}
         onRenameStep={(id, expected, replacement) => renameStep(task.id, id, expected, replacement)}
+        onReuse={() => {
+          if (task.completedAt !== null && task.checklist?.length) {
+            navigate({ name: 'reuse', sourceId: task.id, seed: { title: task.title, steps: task.checklist.map(step => step.text) } });
+          }
+        }}
         onEdit={() => navigate({ name: 'edit', id: task.id })} onDone={() => done(task.id)} /> :
       <TodayScreen {...shared} snapshot={snapshot} recentlyCompletedId={completion?.id} onAdd={() => navigate({ name: 'edit' })}
         onArchive={archive} onOpenArchive={() => navigate({ name: 'archived' })}

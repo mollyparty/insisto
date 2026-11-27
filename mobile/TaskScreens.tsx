@@ -34,6 +34,7 @@ type DetailProps = CommonProps & {
   onBack: () => void;
   onEdit: () => void;
   onDone: () => void;
+  onReuse: () => void;
   onStepChecked: (stepId: string, checked: boolean) => void;
   onRenameStep: (stepId: string, expectedLabel: string, nextLabel: string) => Promise<void>;
 };
@@ -348,7 +349,7 @@ export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: Arc
   );
 }
 
-export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, updatedFollowup, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked, onRenameStep }: DetailProps) {
+export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, updatedFollowup, onBack, onEdit, onDone, onReuse, onPermission, onRetry, onStepChecked, onRenameStep }: DetailProps) {
   const done = task.completedAt !== null;
   const issue = [snapshot.issues['*'], snapshot.issues[task.id]].filter(Boolean).join(' ');
   const checklist = task.checklist ?? [];
@@ -395,6 +396,9 @@ export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, 
           </>}
           <SmallerStep key={task.id} current={done ? undefined : current} heading={heading}
             busy={busy} reducedMotion={reducedMotion} onRenameStep={onRenameStep} />
+          {done && checklist.length > 0 && (
+            <Button title="Use this checklist again" variant="secondary" onPress={onReuse} disabled={busy} />
+          )}
         </View>
         <StatusMessage message={notice} />
         <RetryNotice issue={issue} busy={busy} onRetry={onRetry} />
