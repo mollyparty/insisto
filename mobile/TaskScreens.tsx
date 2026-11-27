@@ -178,7 +178,8 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, reducedMotion, 
       {showDate && <Text style={[s.timing, featured && s.onDark]}>
         {task.important ? 'Important · ' : ''}{otherDate.format(task.reminderAt)}
       </Text>}
-      {done ? (featured ? <RecentCompletion reducedMotion={reducedMotion} completedAt={task.completedAt} /> : <CompletedLabel />) : canContinue ? (
+      {task.completedAt !== null ? (featured ? <RecentCompletion reducedMotion={reducedMotion} completedAt={task.completedAt} /> :
+        <CompletedLabel />) : canContinue ? (
         <View style={s.resumeFooter}>
           <View style={s.resumeTiming}><ReminderTiming task={task} snapshot={snapshot} now={now} light continuing /></View>
           <View style={s.continueCue}>
