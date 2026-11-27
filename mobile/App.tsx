@@ -8,10 +8,15 @@ import { ArchivedScreen, DetailScreen, TodayScreen } from './TaskScreens';
 import { TaskQueueStatus } from './TaskQueueStatus';
 import { Button } from './ui';
 import { engine, readTaskTap, requestTaskPermission } from './taskNative';
-import type { ChecklistEditPatch, Snapshot, TaskDraft } from './taskEngine';
+import type { ChecklistEditPatch, NativePending, Snapshot, TaskDraft } from './taskEngine';
+import { completionMessage, updatedFollowup, verifiedFollowup } from './progressFeedback';
 
 type Route = { name: 'today' | 'archived' | 'permission' | 'diagnostics' | 'queue' } | { name: 'detail'; id: string } | { name: 'edit'; id?: string };
 type Tap = NonNullable<ReturnType<typeof readTaskTap>>;
+type StepFeedback =
+  | { kind: 'saving'; taskId: string; stepId: string }
+  | { kind: 'updated'; alert: NativePending }
+  | { kind: 'failed'; taskId: string; message: string };
 const today: Route = { name: 'today' };
 
 Notifications.setNotificationHandler({
@@ -31,7 +36,8 @@ function Insisto() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const [recentlyCompletedId, setRecentlyCompletedId] = useState<string>();
+  const [completion, setCompletion] = useState<{ id: string; clearedFollowup: boolean }>();
+  const [stepFeedback, setStepFeedback] = useState<StepFeedback>();
   const current = useRef<Snapshot | null>(null);
   const pendingTap = useRef<Tap | null>(null);
   const handledTap = useRef('');
@@ -47,6 +53,8 @@ function Insisto() {
     pendingTap.current = null;
     handledTap.current = tap.key;
     inspectingQueue.current = false;
+    setStepFeedback(undefined);
+    setCompletion(undefined);
     if (task) {
       setRoute({ name: 'detail', id: task.id });
       setNotice(task.completedAt !== null ? 'You already completed this task.' : '');
@@ -137,7 +145,8 @@ function Insisto() {
   function navigate(target: Route) {
     inspectingQueue.current = target.name === 'queue';
     setNotice('');
-    setRecentlyCompletedId(undefined);
+    setCompletion(undefined);
+    setStepFeedback(undefined);
     setRoute(target);
   }
 
@@ -195,9 +204,11 @@ function Insisto() {
 
   function done(id: string) {
     void action(async () => {
+      const prior = verifiedFollowup(current.current, id, Date.now());
       const next = await engine.complete(id);
       showSnapshot(next);
-      setRecentlyCompletedId(id);
+      setStepFeedback(undefined);
+      setCompletion({ id, clearedFollowup: !!prior && prior.dueAt > Date.now() });
       setNotice('');
       setRoute(today);
     }).catch(error => setNotice('Could not save completion. ' + problem(error)));
@@ -205,15 +216,27 @@ function Insisto() {
 
   function checkStep(taskId: string, stepId: string, checked: boolean) {
     void action(async () => {
+      const prior = verifiedFollowup(current.current, taskId, Date.now());
+      const saving = { kind: 'saving', taskId, stepId } as const;
+      setStepFeedback(saving);
       setNotice('');
-      showSnapshot(await engine.setStepChecked(taskId, stepId, checked));
-    }).catch(error => setNotice('Could not save checklist progress. ' + problem(error)));
+      try {
+        const next = await engine.setStepChecked(taskId, stepId, checked);
+        const alert = updatedFollowup(prior, verifiedFollowup(next, taskId, Date.now()));
+        showSnapshot(next);
+        // Leaving Detail dismisses feedback even if the native operation is still in flight.
+        setStepFeedback(previous => previous === saving ? (alert && { kind: 'updated', alert }) : previous);
+      } catch (error) {
+        const message = 'Could not save checklist progress. ' + problem(error);
+        setStepFeedback(previous => previous === saving ? { kind: 'failed', taskId, message } : previous);
+      }
+    });
   }
 
   function archive(id: string) {
     void action(async () => {
       showSnapshot(await engine.archive(id));
-      setRecentlyCompletedId(undefined);
+      setCompletion(undefined);
       setNotice('Task moved to Archived Tasks.');
     }).catch(error => setNotice(problem(error)));
   }
@@ -237,10 +260,8 @@ function Insisto() {
 
   let screen;
   let feedback = notice;
-  if (route.name === 'today' && recentlyCompletedId && snapshot && !notice) {
-    const verified = snapshot.pending !== null && !snapshot.pending.some(alert => alert.taskId === recentlyCompletedId);
-    feedback = verified ? 'Task completed. No reminders are pending for this task.' :
-      'Completion saved. Reminder cleanup still needs verification.';
+  if (route.name === 'today' && completion && snapshot && !notice) {
+    feedback = completionMessage(snapshot, completion.id, completion.clearedFollowup);
   }
   const shared = { now, busy, notice: feedback, onRetry: () => { void refresh(); }, onPermission: permission };
   if (!snapshot) {
@@ -277,9 +298,12 @@ function Insisto() {
     const task = route.name === 'detail' ? snapshot.tasks.find(item => item.id === route.id) : undefined;
     screen = task ?
       <DetailScreen {...shared} snapshot={snapshot} task={task} onBack={() => navigate(today)}
+        notice={stepFeedback?.kind === 'failed' && stepFeedback.taskId === task.id ? stepFeedback.message : notice}
+        savingStepId={stepFeedback?.kind === 'saving' && stepFeedback.taskId === task.id ? stepFeedback.stepId : undefined}
+        updatedFollowup={stepFeedback?.kind === 'updated' ? stepFeedback.alert : undefined}
         onStepChecked={(id, checked) => checkStep(task.id, id, checked)}
         onEdit={() => navigate({ name: 'edit', id: task.id })} onDone={() => done(task.id)} /> :
-      <TodayScreen {...shared} snapshot={snapshot} recentlyCompletedId={recentlyCompletedId} onAdd={() => navigate({ name: 'edit' })}
+      <TodayScreen {...shared} snapshot={snapshot} recentlyCompletedId={completion?.id} onAdd={() => navigate({ name: 'edit' })}
         onArchive={archive} onOpenArchive={() => navigate({ name: 'archived' })}
         onQueue={() => { void openQueue(); }}
         onOpen={id => navigate({ name: 'detail', id })} onDiagnostics={() => navigate({ name: 'diagnostics' })} />;

@@ -1,5 +1,14 @@
 # Insisto iPhone checks
 
+## Responsive progress rehearsal
+
+Compare `feature/responsive-progress` (port 8081) with the frozen `e40e5e3` candidate (port 8083). Record the full commit and who operated the phone. Follow the two timed runs under **Saturday Chemistry demo** below.
+
+- While composing, tap one suggestion twice quickly. Confirm one editable row, the accepted label beside the focused input, and a reachable Save button.
+- Tap the first Chemistry checkbox. While the save is in flight the previous checkmark is authoritative; **Saving step…** may be too brief to see. Once accepted, look for **Do five practice problems** and compare the checklist and Done positions. When the queue confirms the replacement, the time beside **Reminder updated** should match the original deadline. Use the inspector for exact UTC and IDs.
+- In a separate untimed task, undo a check, check all steps, and undo again. With notifications off, the checklist should still advance. Repeat with Reduce Motion, larger text, and VoiceOver. Listen for one next-step change and try an immediate tap or scroll on return to Today.
+- In Early Done, compare the visible completion message to the inspector. Record actual lock-screen delivery or silence through the cutoff plus 15 seconds separately from the queue evidence. Ask a teammate what changed after checkoff and what happens next before explaining it.
+
 ## Chemistry polish comparison
 
 Use the frozen demo at `87cab1a` for the baseline. For the candidate, record the full commit from the local `feature/chemistry-demo-polish` branch, the tester's name, iPhone model, iOS and Expo Go versions. Use separate rehearsal tasks for screenshots and timed alerts.

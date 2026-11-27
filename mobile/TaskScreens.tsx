@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { futurePending, type NativePending, type Snapshot, type Task } from './taskEngine';
+import { sameFollowup, verifiedFollowup } from './progressFeedback';
 import { Button, colors, formatAlertTime, styles } from './ui';
 import { BrandLockup } from './BrandLockup';
 import { CompletedTaskActions } from './CompletedTaskActions';
@@ -27,6 +28,8 @@ type TodayProps = CommonProps & {
 
 type DetailProps = CommonProps & {
   task: Task;
+  savingStepId?: string;
+  updatedFollowup?: NativePending;
   onBack: () => void;
   onEdit: () => void;
   onDone: () => void;
@@ -73,21 +76,32 @@ function nextAction(task: Task) {
   return task.checklist ? task.checklist.find(step => !step.checked)?.text : task.firstStep;
 }
 
-function ReminderTiming({ task, snapshot, now, light = false, detail = false, confirmed }: {
-  task: Task; snapshot: Snapshot; now: number; light?: boolean; detail?: boolean; confirmed?: NativePending[];
+function ReminderTiming({ task, snapshot, now, light = false, detail = false, confirmed, updated }: {
+  task: Task; snapshot: Snapshot; now: number; light?: boolean; detail?: boolean; confirmed?: NativePending[]; updated?: NativePending;
 }) {
   if (task.completedAt !== null) return null;
   const style = [s.timing, light && s.onDark];
   if (permissionOff(snapshot.permission)) return <Text style={style}>Notifications off</Text>;
   if (snapshot.pending === null || snapshot.permission === 'unknown') return <Text style={style}>Reminder status unavailable</Text>;
   const alerts = confirmed ?? futurePending(task, snapshot.pending, now);
-  if (!alerts.length) {
-    return snapshot.issues[task.id] || snapshot.issues['*'] ? null : <Text style={style}>No upcoming alerts</Text>;
+  const followup = alerts.find(alert => alert.kind === 'followup');
+  const observed = followup && verifiedFollowup(snapshot, task.id, now);
+  if (snapshot.issues[task.id] || snapshot.issues['*'] ||
+      snapshot.pending.some(row => row.taskId === task.id && row.dueAt > now && !alerts.includes(row)) ||
+      new Set(alerts.map(alert => alert.kind)).size !== alerts.length ||
+      (followup && task.checklist?.length && !observed)) {
+    return <Text style={style}>Reminder status unconfirmed</Text>;
   }
+  if (!alerts.length) return <Text style={style}>No upcoming alerts</Text>;
+  const showUpdate = updated && sameFollowup(updated, observed);
   return <View style={s.times}>{alerts.map(alert => {
+    const time = formatAlertTime(alert.dueAt, now, task.shortTest);
+    if (showUpdate && alert.id === updated.id) {
+      return <Text key={alert.id} style={style}>Reminder updated · Still at {time}</Text>;
+    }
     const label = alert.kind === 'initial' ? 'Reminder' :
       detail && task.checklist?.length ? 'Follow-up with this step' : 'Follow-up';
-    return <Text key={alert.id} style={style}>{label} · {formatAlertTime(alert.dueAt, now, task.shortTest)}</Text>;
+    return <Text key={alert.id} style={style}>{label} · {time}</Text>;
   })}</View>;
 }
 
@@ -284,7 +298,7 @@ export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: Arc
   );
 }
 
-export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked }: DetailProps) {
+export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, updatedFollowup, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked }: DetailProps) {
   const done = task.completedAt !== null;
   const issue = [snapshot.issues['*'], snapshot.issues[task.id]].filter(Boolean).join(' ');
   const checklist = task.checklist ?? [];
@@ -319,14 +333,13 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
         <View style={[s.priorityCard, done && s.completedCard]}>
           <Text accessibilityRole="header" style={[s.priorityTitle, !done && s.onDark]}>{task.title}</Text>
           {done ? <CompletedLabel /> : <>
-            {!!action && <View style={s.nextBlock}>
-              <Text style={s.nextLabel}>Next step</Text>
-              <Animated.View style={[{ opacity }, current && width / fontScale < 375 && { minHeight: 56 * fontScale }]}>
-                <Text style={s.nextAction}>{action}</Text>
+            {(!!action || checklist.length > 0) && <View style={s.nextBlock}>
+              <Text style={s.nextLabel}>{action ? 'Next step' : 'Checklist'}</Text>
+              <Animated.View style={[{ opacity }, width / fontScale < 375 && { minHeight: 56 * fontScale }]}>
+                <Text style={s.nextAction}>{action || 'All steps checked'}</Text>
               </Animated.View>
             </View>}
-            {!action && checklist.length > 0 && <Text style={s.nextAction}>All steps checked</Text>}
-            <ReminderTiming task={task} snapshot={snapshot} now={now} confirmed={confirmed} light detail />
+            <ReminderTiming task={task} snapshot={snapshot} now={now} confirmed={confirmed} updated={updatedFollowup} light detail />
           </>}
         </View>
         <StatusMessage message={notice} />
@@ -345,16 +358,16 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
                 {task.checklistTemplate === 'composed' ? 'Checklist' :
                   task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
               </Text>
-              <Text style={s.timing}>{checkedCount} of {checklist.length} checked</Text>
+              <Text style={s.timing}>{savingStepId ? 'Saving step…' : `${checkedCount} of ${checklist.length} checked`}</Text>
             </View>
             {checklist.map(step => (
               <Pressable key={step.id}
                 accessibilityRole="checkbox" accessibilityLabel={step.text}
                 accessibilityHint={!done && current?.id === step.id ? 'Current next step' : undefined}
-                accessibilityState={{ checked: step.checked, disabled: done || busy }}
+                accessibilityState={{ checked: step.checked, disabled: done || busy, busy: savingStepId === step.id }}
                 disabled={done || busy} onPress={() => onStepChecked(step.id, !step.checked)}
                 style={({ pressed }) => [s.stepRow, pressed && s.stepPressed]}>
-                <View style={[s.checkBox, step.checked && s.checkedBox]}>
+                <View style={[s.checkBox, savingStepId === step.id && s.savingBox, step.checked && s.checkedBox]}>
                   {step.checked && <Text allowFontScaling={false} style={s.checkmark}>✓</Text>}
                 </View>
                 <Text style={[styles.body, s.stepText, step.checked && s.checkedText,
@@ -363,7 +376,7 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
             ))}
           </View>
         )}
-        {!done && !followupConfirmed && (
+        {!done && !followupConfirmed && (!checklist.length || current) && (
           <View style={s.field}>
             <Text style={s.fieldLabel}>Follow up if still open</Text>
             <Text style={styles.body}>{task.followUp ? 'On' : 'Off'}{task.shortTest ? ' · Short test timing' : ''}</Text>
@@ -417,6 +430,7 @@ const s = StyleSheet.create({
   checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: colors.muted,
     justifyContent: 'center', alignItems: 'center' },
   checkedBox: { borderColor: colors.accent, backgroundColor: colors.accent },
+  savingBox: { borderColor: colors.accent, borderStyle: 'dashed' },
   checkmark: { color: colors.paper, fontSize: 16, fontWeight: '700' },
   stepText: { flex: 1 },
   currentText: { color: colors.accent, fontWeight: '600' },

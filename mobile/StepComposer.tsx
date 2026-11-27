@@ -35,11 +35,14 @@ export function StepComposer({ title, steps, value, locked, inputRef, onChange, 
   const [focused, setFocused] = useState(false);
   const options = focused ? suggestionsFor(title, value, steps) : [];
   const canAdd = !!value.trim() && !locked;
+  const lastStep = focused && steps[steps.length - 1]?.text.trim();
   return (
     <View style={s.section}>
       <View style={s.labelRow}>
         <Text style={s.label}>Steps</Text>
-        <Text style={s.hint}>{steps.length ? `${steps.length} added` : 'Optional'}</Text>
+        <Text style={s.hint} numberOfLines={1}>
+          {steps.length ? `${steps.length} added` : 'Optional'}{lastStep ? ` · ${lastStep}` : ''}
+        </Text>
       </View>
       <View style={s.entry}>
         <TextInput ref={inputRef} accessibilityLabel="New step" placeholder="Write a step" placeholderTextColor={colors.muted}
@@ -75,7 +78,7 @@ const s = StyleSheet.create({
   section: { gap: 8 },
   labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 8 },
   label: { fontSize: 19, fontWeight: '700', color: colors.ink },
-  hint: { fontSize: 15, fontWeight: '400', color: colors.muted },
+  hint: { flexShrink: 1, fontSize: 15, fontWeight: '400', color: colors.muted },
   entry: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { flex: 1, minWidth: 0, minHeight: 50, paddingVertical: 12, paddingHorizontal: 14, fontSize: 17,
     color: colors.ink, borderColor: colors.controlLine, borderWidth: 1, borderRadius: 10, backgroundColor: colors.surface },

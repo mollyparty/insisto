@@ -6,6 +6,7 @@ import { Children, isValidElement } from 'react';
 import * as jsx from 'react/jsx-runtime';
 import ts from 'typescript';
 import * as engine from './taskEngine.ts';
+import * as progressFeedback from './progressFeedback.ts';
 
 // Evaluate the screens' initial JSX and style precedence without a native runtime.
 // Gestures and navigation have separate rendered and device checks.
@@ -22,7 +23,7 @@ const modules = {
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
     useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: value => ({ current: value }),
   },
-  'react-native': native, './taskEngine': engine,
+  'react-native': native, './taskEngine': engine, './progressFeedback': progressFeedback,
   './BrandLockup': { BrandLockup: () => null }, './useReducedMotion': { useReducedMotion: () => true },
 };
 
@@ -120,6 +121,15 @@ test('the saved next step advances even when its updated follow-up cannot be ver
   assert.equal(detail(stale).has('Follow-up with this step'), false);
   const updated = { ...stale, issues: {}, pending: [{ ...followup, body: 'Next: Do five practice problems' }] };
   assert.ok(detail(updated).has('Follow-up with this step'));
+  const receipt = updated.pending[0];
+  const withReceipt = state => textStyles(DetailScreen({ ...props, task: progressed, snapshot: state, updatedFollowup: receipt }));
+  assert.ok(withReceipt(updated).has('Reminder updated · Still at'));
+  assert.ok(withReceipt({ ...stale, issues: {} }).has('Reminder status unconfirmed'));
+  for (const state of [stale, { ...updated, pending: [receipt, receipt] },
+    { ...updated, issues: { '*': 'Queue changed.' } }, { ...updated, pending: [] }]) {
+    assert.equal(withReceipt(state).has('Reminder updated · Still at'), false);
+    assert.equal(withReceipt(state).has('Follow-up with this step'), false);
+  }
   for (const state of [{ ...updated, pending: null }, { ...updated, permission: 'settings' }]) {
     assert.equal(detail(state).has('Follow-up with this step'), false);
   }

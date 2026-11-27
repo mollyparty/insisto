@@ -1,6 +1,6 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { randomUUID } from 'expo-crypto';
-import { useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
   DEFAULT_FOLLOWUP_MS, TEST_FOLLOWUP_MS, TEST_INITIAL_MS, createChecklistEditPatch, followupAt,
@@ -68,6 +68,15 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
     checklist: task.checklist?.map(step => ({ ...step })),
   });
   const [draft, setDraft] = useState<TaskDraft>(() => opening ?? newDraft());
+  const previousStepCount = useRef(draft.checklist?.length ?? 0);
+  useEffect(() => {
+    const steps = draft.checklist ?? [];
+    // Announce only an inserted row; a fast repeat tap can hit the same suggestion.
+    if (steps.length > previousStepCount.current) {
+      AccessibilityInfo.announceForAccessibility(`Added ${steps[steps.length - 1].text}.`);
+    }
+    previousStepCount.current = steps.length;
+  }, [draft.checklist]);
   const [entry, setEntry] = useState({ id: '', text: '' });
   const [startsOnSave, setStartsOnSave] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -104,7 +113,6 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
     setEntry({ id: '', text: '' });
     setError(null);
     composerInput.current?.focus();
-    AccessibilityInfo.announceForAccessibility(`Added ${step.text.trim()}.`);
   }
 
   function removeDraftStep(id: string) {

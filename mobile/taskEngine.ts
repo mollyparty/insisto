@@ -117,7 +117,7 @@ function requestId(task: Task, kind: NativePending['kind']): string {
   return `insisto-task-${task.id}-v${task.revision}-${kind}`;
 }
 
-function belongsToTask(task: Task, alert: NativePending) {
+export function belongsToTask(task: Task, alert: NativePending) {
   if (alert.taskId) return alert.taskId === task.id;
   // A malformed owned payload may have lost its routing ID while cancellation is pending.
   return task.completedAt !== null && (task.requestIds.includes(alert.id) ||
