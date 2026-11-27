@@ -88,3 +88,31 @@ test('open cards match Add task while ordinary rows and completion keep their ow
     assert.equal(detail.get(task.title), task.completedAt === null ? primary : colors.ink);
   }
 });
+
+test('the saved next step advances even when its updated follow-up cannot be verified', () => {
+  const now = Date.UTC(2026, 10, 27, 13);
+  const checklist = engine.freshChemistryChecklist();
+  const task = {
+    id: 'chemistry', title: 'Study for chemistry', revision: 1, important: true, completedAt: null,
+    checklist, followUp: true, shortTest: true, reminderAt: now - 1000,
+  };
+  const followup = {
+    id: 'insisto-task-chemistry-v1-followup', kind: 'followup', taskId: task.id,
+    revision: task.revision, dueAt: engine.followupAt(task), body: 'Next: Review chapter 4 notes',
+  };
+  const snapshot = { tasks: [task], permission: 'allowed', pending: [followup], issues: {} };
+  const props = { now, task, snapshot, busy: false, notice: '' };
+  assert.ok(surfaces(TodayScreen(props)).has('Review chapter 4 notes'));
+  assert.ok(surfaces(DetailScreen(props)).has('Follow-up with this step'));
+
+  const progressed = { ...task, checklist: checklist.map((step, i) => ({ ...step, checked: i === 0 })) };
+  const stale = { ...snapshot, tasks: [progressed], issues: { chemistry: 'Retry reminders.' } };
+  assert.ok(surfaces(TodayScreen({ ...props, snapshot: stale })).has('Do five practice problems'));
+  const detail = state => surfaces(DetailScreen({ ...props, task: progressed, snapshot: state }));
+  assert.equal(detail(stale).has('Follow-up with this step'), false);
+  const updated = { ...stale, issues: {}, pending: [{ ...followup, body: 'Next: Do five practice problems' }] };
+  assert.ok(detail(updated).has('Follow-up with this step'));
+  for (const state of [{ ...updated, pending: null }, { ...updated, permission: 'settings' }]) {
+    assert.equal(detail(state).has('Follow-up with this step'), false);
+  }
+});

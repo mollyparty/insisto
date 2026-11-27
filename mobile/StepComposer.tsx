@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useState, type ComponentRef, type RefObject } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { freshChemistryChecklist, freshMathChecklist, type ChecklistStep } from './taskEngine';
 import { colors } from './ui';
-import { useReducedMotion } from './useReducedMotion';
 
 const prepared = [
   { subject: /\b(?:chemistry|chem)\b/i, steps: freshChemistryChecklist().map(step => ({ ...step, id: 'chemistry-' + step.id })) },
@@ -26,55 +25,27 @@ type Props = {
   steps: readonly ChecklistStep[];
   value: string;
   locked: boolean;
+  inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   onChange: (text: string) => void;
   onAdd: () => void;
   onSuggest: (step: ChecklistStep) => void;
 };
 
-function SuggestionChips({ steps, onSelect, disabled, reduced }: {
-  steps: ChecklistStep[]; onSelect: (step: ChecklistStep) => void; disabled: boolean; reduced: boolean;
-}) {
-  const [opacity] = useState(() => new Animated.Value(reduced ? 1 : 0.75));
-  useEffect(() => {
-    if (reduced) {
-      opacity.setValue(1);
-      return;
-    }
-    const animation = Animated.timing(opacity, { toValue: 1, duration: 130, useNativeDriver: true });
-    animation.start();
-    return () => animation.stop();
-  }, [opacity, reduced]);
-
-  return (
-    <Animated.View style={[s.suggestions, { opacity }]}>
-      <Text accessibilityRole="header" style={s.caption}>Suggested steps</Text>
-      <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}
-        contentContainerStyle={s.chips}>
-        {steps.map(step => (
-          <Pressable key={step.id} accessibilityRole="button" accessibilityLabel={`Add ${step.text}`}
-            accessibilityState={{ disabled }} disabled={disabled} onPress={() => onSelect(step)}
-            style={({ pressed }) => [s.chip, pressed && s.chipPressed]}>
-            <Text style={s.chipText}>{step.text}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </Animated.View>
-  );
-}
-
-export function StepComposer({ title, steps, value, locked, onChange, onAdd, onSuggest }: Props) {
+export function StepComposer({ title, steps, value, locked, inputRef, onChange, onAdd, onSuggest }: Props) {
   const [focused, setFocused] = useState(false);
-  const reduced = useReducedMotion();
   const options = focused ? suggestionsFor(title, value, steps) : [];
   const canAdd = !!value.trim() && !locked;
   return (
     <View style={s.section}>
-      <Text style={s.label}>Steps <Text style={s.hint}>· optional</Text></Text>
+      <View style={s.labelRow}>
+        <Text style={s.label}>Steps</Text>
+        <Text style={s.hint}>{steps.length ? `${steps.length} added` : 'Optional'}</Text>
+      </View>
       <View style={s.entry}>
-        <TextInput accessibilityLabel="New step" placeholder="Write a step" placeholderTextColor={colors.muted}
+        <TextInput ref={inputRef} accessibilityLabel="New step" placeholder="Write a step" placeholderTextColor={colors.muted}
           editable={!locked} value={value} onChangeText={onChange} onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)} onSubmitEditing={canAdd ? onAdd : undefined}
-          submitBehavior="submit" returnKeyType="next" multiline style={[s.input, focused && s.focused]}
+          submitBehavior={canAdd ? 'submit' : 'blurAndSubmit'} returnKeyType="done" multiline style={[s.input, focused && s.focused]}
           selectionColor={colors.accent} />
         <Pressable accessibilityRole="button" accessibilityLabel="Add step" disabled={!canAdd}
           accessibilityState={{ disabled: !canAdd }} onPress={onAdd}
@@ -82,27 +53,41 @@ export function StepComposer({ title, steps, value, locked, onChange, onAdd, onS
           <Text style={s.addText}>Add</Text>
         </Pressable>
       </View>
-      {options.length > 0 && <SuggestionChips steps={options} onSelect={onSuggest} disabled={locked} reduced={reduced} />}
+      {options.length > 0 && (
+        <View style={s.suggestions}>
+          <Text accessibilityRole="header" style={s.caption}>Suggested steps</Text>
+          <View style={s.chips}>
+            {options.map(step => (
+              <Pressable key={step.id} accessibilityRole="button" accessibilityLabel={`Add ${step.text}`}
+                accessibilityState={{ disabled: locked }} disabled={locked}
+                onPress={() => onSuggest(step)} style={({ pressed }) => [s.chip, pressed && s.chipPressed]}>
+                <Text style={s.chipText}>+ {step.text}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
     </View>
   );
 }
 
 const s = StyleSheet.create({
   section: { gap: 8 },
-  label: { fontSize: 17, fontWeight: '600', color: colors.ink },
+  labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 8 },
+  label: { fontSize: 19, fontWeight: '700', color: colors.ink },
   hint: { fontSize: 15, fontWeight: '400', color: colors.muted },
   entry: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { flex: 1, minWidth: 0, minHeight: 50, paddingVertical: 12, paddingHorizontal: 14, fontSize: 17,
-    color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, backgroundColor: colors.surface },
+    color: colors.ink, borderColor: colors.controlLine, borderWidth: 1, borderRadius: 10, backgroundColor: colors.surface },
   focused: { borderColor: colors.accent },
   add: { minWidth: 48, minHeight: 48, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 10 },
   addText: { fontSize: 17, fontWeight: '600', color: colors.accent },
   disabled: { opacity: 0.45 },
-  suggestions: { gap: 4 },
+  suggestions: { gap: 5, paddingTop: 3 },
   caption: { fontSize: 14, fontWeight: '600', color: colors.muted },
-  chips: { gap: 8, alignItems: 'flex-start' },
-  chip: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8,
-    borderColor: colors.line, borderWidth: 1, borderRadius: 12, backgroundColor: colors.surface },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { maxWidth: '100%', minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 6,
+    borderColor: colors.controlLine, borderWidth: 1, borderRadius: 12, backgroundColor: colors.surface },
   chipText: { fontSize: 15, fontWeight: '500', color: colors.accent },
   chipPressed: { opacity: 0.65 },
 });

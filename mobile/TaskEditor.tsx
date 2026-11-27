@@ -76,6 +76,8 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
   const savingRef = useRef(false);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const titleInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
   const stepInputs = useRef(new Map<string, ComponentRef<typeof TextInput>>());
   const stepOffsets = useRef(new Map<string, number>());
   const timeFieldY = useRef(0);
@@ -101,6 +103,7 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
     setDraft(previous => appendStep(previous, { ...step, text: step.text.trim() }));
     setEntry({ id: '', text: '' });
     setError(null);
+    composerInput.current?.focus();
     AccessibilityInfo.announceForAccessibility(`Added ${step.text.trim()}.`);
   }
 
@@ -203,7 +206,7 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
       return (
         <View key={step.id} style={styles.field}
           onLayout={event => { stepOffsets.current.set(step.id, event.nativeEvent.layout.y); }}>
-          <Text style={styles.label}>{label}{step.checked ? ' · Checked' : ''}</Text>
+          <Text style={styles.stepLabel}>{label}{step.checked ? ' · Checked' : ''}</Text>
           <View style={styles.stepRow}>
             <TextInput accessibilityLabel={isMath ? `Math step ${index + 1}` : label}
               accessibilityHint={step.checked ? 'This step is checked.' : undefined}
@@ -212,7 +215,8 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
                 else stepInputs.current.delete(step.id);
               }}
               multiline submitBehavior="blurAndSubmit" returnKeyType="done" editable={!locked}
-              style={[styles.input, styles.stepInput]} selectionColor={colors.accent} value={step.text}
+              onFocus={() => setFocusedField(step.id)} onBlur={() => setFocusedField(null)}
+              style={[styles.input, styles.stepInput, focusedField === step.id && styles.focused]} selectionColor={colors.accent} value={step.text}
               onChangeText={text => changeStep(step.id, text)} />
             {removable && <Pressable accessibilityRole="button" accessibilityLabel={`Remove step ${index + 1}`}
               accessibilityState={{ disabled: locked }} disabled={locked}
@@ -230,134 +234,142 @@ export function TaskEditor({ task, onSave, onSaveChecklistEdit, onCancel, busy }
 
   const next = followupAt(draft);
   return (
-    <ScrollView ref={scroll} style={styles.page} contentContainerStyle={styles.content}
-      automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
-      <View style={styles.header}>
-        <View style={styles.cancel}><Button title="Cancel" variant="link" disabled={locked} onPress={onCancel} /></View>
+    <View style={styles.page}>
+      <View style={styles.toolbar}>
+        <Button title="Cancel" variant="link" disabled={locked} onPress={onCancel} />
+        <Button title={saving ? 'Saving…' : 'Save'} accessibilityLabel={opening ? 'Save changes' : 'Save reminder'}
+          disabled={locked} onPress={() => void save()} />
+      </View>
+      {error?.field === 'save' && <Text accessibilityRole="alert" style={[styles.error, styles.saveError]}>{error.message}</Text>}
+      <ScrollView ref={scroll} style={styles.page} contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         <Text accessibilityRole="header" style={styles.heading}>{opening ? 'Edit task' : 'Add task'}</Text>
-      </View>
-      <View style={styles.field}>
-        <Text style={styles.label}>Task name</Text>
-        <TextInput ref={titleInput} accessibilityLabel="Task name" autoCapitalize="sentences" editable={!locked}
-          placeholder="Study for chemistry" placeholderTextColor={colors.muted} value={draft.title}
-          onChangeText={text => change('title', text)} multiline submitBehavior="blurAndSubmit"
-          style={styles.input} selectionColor={colors.accent} returnKeyType="done" />
-        {error?.field === 'title' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
-      </View>
-      {canCompose && <>
-        <StepComposer title={draft.title} steps={draft.checklist ?? []} value={entry.text} locked={locked}
-          onChange={changeEntry} onAdd={() => addStep({ ...entry, checked: false })} onSuggest={addStep} />
-        {stepFields()}
-      </>}
-      <View style={styles.field} onLayout={event => { timeFieldY.current = event.nativeEvent.layout.y; }}>
-        <Text style={styles.label}>First reminder</Text>
-        {relative ? (
-          <Text style={styles.hint}>Due {delaySec} seconds after you save.</Text>
-        ) : (
-          <>
-            <View style={styles.pickerRow}>
-              {(['date', 'time'] as const).map(mode => {
-                const label = mode === 'date' ? 'Date' : 'Time';
-                const value = mode === 'date' ? dateLabel(draft.reminderAt) : timeLabel(draft.reminderAt, draft.shortTest);
-                return <Pressable key={mode} accessibilityRole="button" accessibilityLabel={`${label}, ${value}`}
-                  accessibilityState={{ expanded: picker === mode, disabled: locked }} disabled={locked}
-                  onPress={() => openPicker(mode)} style={({ pressed }) => [styles.pickerButton, pressed && styles.pressed]}>
-                  <Text style={styles.pickerLabel}>{label}</Text><Text style={styles.pickerValue}>{value}</Text>
-                </Pressable>;
-              })}
-            </View>
-            {picker && (
-              <View style={styles.pickerPanel}>
-                <DateTimePicker key={picker} mode={picker} value={new Date(draft.reminderAt)}
-                  display={picker === 'date' ? 'inline' : 'spinner'} themeVariant="light"
-                  accentColor={colors.accent} textColor={colors.ink} disabled={locked}
-                  accessibilityLabel={picker === 'date' ? 'Reminder date' : 'Reminder time'}
-                  onValueChange={(_, value) => selectDate(picker, value)} style={styles.picker} />
-                <Button title="Done choosing" variant="link" disabled={locked} onPress={() => setPicker(null)} />
-              </View>
-            )}
-          </>
-        )}
-        {error?.field === 'time' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
-      </View>
-      <View style={styles.settings}>
-        <Setting label="Important" description="Give this task priority on Today." value={draft.important}
-          onChange={value => change('important', value)} disabled={locked} />
-        <View style={styles.rule} />
-        <Setting label="Follow up if still open" description={`Send a second alert ${offsetLabel} after the first.`}
-          value={draft.followUp} onChange={value => change('followUp', value)} disabled={locked} />
-        {draft.followUp && (
-          <Text style={styles.preview}>{relative
-            ? `Follow-up · ${(TEST_INITIAL_MS + offset) / 1000} seconds after Save`
-            : `Follow-up · ${dateLabel(next)} · ${timeLabel(next, draft.shortTest)}`}</Text>
-        )}
-      </View>
-      {draft.checklistTemplate === 'math' ? (
-        <>
-          <Text accessibilityRole="header" style={styles.label}>Math checklist</Text>
-          {stepFields()}
-        </>
-      ) : canCompose ? null : draft.checklist?.length ? (
         <View style={styles.field}>
-          <Text accessibilityRole="header" style={styles.label}>Chemistry checklist</Text>
-          {draft.checklist.map((step, index) => (
-            <Text key={step.id} style={styles.step}>{index + 1}. {step.text}{step.checked ? ' · Checked' : ''}</Text>
-          ))}
+          <Text style={styles.label}>Task name</Text>
+          <TextInput ref={titleInput} accessibilityLabel="Task name" autoCapitalize="sentences" editable={!locked}
+            placeholder="Study for chemistry" placeholderTextColor={colors.muted} value={draft.title}
+            onChangeText={text => change('title', text)} multiline submitBehavior={canCompose ? 'submit' : 'blurAndSubmit'}
+            onFocus={() => setFocusedField('title')} onBlur={() => setFocusedField(null)}
+            style={[styles.input, styles.titleInput, focusedField === 'title' && styles.focused]} selectionColor={colors.accent}
+            returnKeyType={canCompose ? 'next' : 'done'} onSubmitEditing={canCompose ? () => composerInput.current?.focus() : undefined} />
+          {error?.field === 'title' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
         </View>
-      ) : (<View style={styles.field}>
-        <Text style={styles.label}>First step <Text style={styles.hint}>· optional</Text></Text>
-        <TextInput accessibilityLabel="First step, optional" editable={!locked} placeholder="Review chapter 4 notes"
-          placeholderTextColor={colors.muted} selectionColor={colors.accent} value={draft.firstStep}
-          onChangeText={text => change('firstStep', text)} style={styles.input} multiline
-          submitBehavior="blurAndSubmit" returnKeyType="done" />
-      </View>)}
-      <View style={styles.testing}>
-        <Setting label="Short test timing" description={`Test on your phone with a ${delaySec}s first reminder and a follow-up ${TEST_FOLLOWUP_MS / 1000}s later when enabled.`}
-          value={draft.shortTest} disabled={locked} onChange={value => {
-            setPicker(null);
-            setStartsOnSave(value);
-            change('shortTest', value);
-          }} />
-        {draft.shortTest && opening && (
-          <Button title={relative ? 'Choose a date and time' : 'Restart test timing on Save'} variant="link" disabled={locked}
-            onPress={() => { setStartsOnSave(!relative); setPicker(null); setError(null); }} />
-        )}
-      </View>
-      {error?.field === 'save' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
-      <Button title={saving ? 'Saving…' : opening ? 'Save changes' : 'Save reminder'} variant="primary" disabled={locked} onPress={() => void save()} />
-    </ScrollView>
+        {canCompose && <>
+          <StepComposer inputRef={composerInput} title={draft.title} steps={draft.checklist ?? []} value={entry.text} locked={locked}
+            onChange={changeEntry} onAdd={() => addStep({ ...entry, checked: false })} onSuggest={addStep} />
+          {stepFields()}
+        </>}
+        {draft.checklistTemplate === 'math' ? (
+          <>
+            <Text accessibilityRole="header" style={styles.label}>Math checklist</Text>
+            {stepFields()}
+          </>
+        ) : canCompose ? null : draft.checklist?.length ? (
+          <View style={styles.field}>
+            <Text accessibilityRole="header" style={styles.label}>Chemistry checklist</Text>
+            {draft.checklist.map((step, index) => (
+              <Text key={step.id} style={styles.step}>{index + 1}. {step.text}{step.checked ? ' · Checked' : ''}</Text>
+            ))}
+          </View>
+        ) : (<View style={styles.field}>
+          <Text style={styles.label}>First step <Text style={styles.hint}>· optional</Text></Text>
+          <TextInput accessibilityLabel="First step, optional" editable={!locked} placeholder="Review chapter 4 notes"
+            placeholderTextColor={colors.muted} selectionColor={colors.accent} value={draft.firstStep}
+            onChangeText={text => change('firstStep', text)} style={styles.input} multiline
+            submitBehavior="blurAndSubmit" returnKeyType="done" />
+        </View>)}
+        <View style={styles.field} onLayout={event => { timeFieldY.current = event.nativeEvent.layout.y; }}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>First reminder</Text>
+          {relative ? (
+            <Text style={styles.timeSummary}>{delaySec} seconds after Save</Text>
+          ) : (
+            <>
+              <View style={styles.pickerRow}>
+                {(['date', 'time'] as const).map(mode => {
+                  const label = mode === 'date' ? 'Date' : 'Time';
+                  const value = mode === 'date' ? dateLabel(draft.reminderAt) : timeLabel(draft.reminderAt, draft.shortTest);
+                  return <Pressable key={mode} accessibilityRole="button" accessibilityLabel={`${label}, ${value}`}
+                    accessibilityState={{ expanded: picker === mode, disabled: locked }} disabled={locked}
+                    onPress={() => openPicker(mode)} style={({ pressed }) => [styles.pickerButton, picker === mode && styles.focused, pressed && styles.pressed]}>
+                    <Text style={styles.pickerLabel}>{label}</Text><Text style={styles.pickerValue}>{value}</Text>
+                  </Pressable>;
+                })}
+              </View>
+              {picker && (
+                <View style={styles.pickerPanel}>
+                  <DateTimePicker key={picker} mode={picker} value={new Date(draft.reminderAt)}
+                    display={picker === 'date' ? 'inline' : 'spinner'} themeVariant="light"
+                    accentColor={colors.accent} textColor={colors.ink} disabled={locked}
+                    accessibilityLabel={picker === 'date' ? 'Reminder date' : 'Reminder time'}
+                    onValueChange={(_, value) => selectDate(picker, value)} style={styles.picker} />
+                  <Button title="Done choosing" variant="link" disabled={locked} onPress={() => setPicker(null)} />
+                </View>
+              )}
+            </>
+          )}
+          {error?.field === 'time' && <Text accessibilityRole="alert" style={styles.error}>{error.message}</Text>}
+        </View>
+        <View style={styles.settings}>
+          <Setting label="Follow up if still open" description={!draft.followUp ? `A second reminder ${offsetLabel} later.`
+            : relative ? `${(TEST_INITIAL_MS + offset) / 1000} seconds after Save`
+            : `${dateLabel(next)} · ${timeLabel(next, draft.shortTest)}`}
+            value={draft.followUp} onChange={value => change('followUp', value)} disabled={locked} />
+          <View style={styles.rule} />
+          <Setting label="Important" description="Prioritize on Today." value={draft.important}
+            onChange={value => change('important', value)} disabled={locked} />
+        </View>
+        <View style={styles.testing}>
+          <Setting label="Short test timing" description={draft.shortTest && !relative
+            ? 'Uses the reminder time above.' : `Start the demo ${delaySec} seconds after Save.`}
+            value={draft.shortTest} disabled={locked} onChange={value => {
+              setPicker(null);
+              setStartsOnSave(value);
+              change('shortTest', value);
+            }} />
+          {draft.shortTest && opening && (
+            <Button title={relative ? 'Choose a date and time' : 'Restart test timing on Save'} variant="link" disabled={locked}
+              onPress={() => { setStartsOnSave(!relative); setPicker(null); setError(null); }} />
+          )}
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.paper },
-  content: { paddingHorizontal: 22, paddingTop: 6, paddingBottom: 32, gap: 22 },
-  header: { gap: 2 },
-  cancel: { alignSelf: 'flex-start' },
-  heading: { color: colors.ink, fontSize: 32, fontWeight: '700' },
+  content: { paddingHorizontal: 22, paddingTop: 8, paddingBottom: 32, gap: 18 },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 22, paddingVertical: 4, columnGap: 12 },
+  heading: { color: colors.ink, fontSize: 34, fontWeight: '700', letterSpacing: -1 },
+  sectionTitle: { color: colors.ink, fontSize: 19, fontWeight: '700' },
+  stepLabel: { color: colors.muted, fontSize: 15, fontWeight: '600' },
   field: { gap: 8 },
   step: { fontSize: 16, color: colors.ink },
   label: { color: colors.ink, fontSize: 17, fontWeight: '600' },
   hint: { color: colors.muted, fontSize: 15, fontWeight: '400' },
   input: { minHeight: 50, paddingVertical: 12, paddingHorizontal: 14, fontSize: 17, color: colors.ink,
-    borderColor: colors.line, borderWidth: 1, borderRadius: 10, backgroundColor: colors.surface },
+    borderColor: colors.controlLine, borderWidth: 1, borderRadius: 10, backgroundColor: colors.surface },
+  titleInput: { fontSize: 20, fontWeight: '500' },
+  focused: { borderColor: colors.accent },
   stepRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepInput: { flex: 1, minWidth: 0 },
   removeStep: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 4 },
   removeLabel: { fontSize: 15, color: colors.muted },
   pickerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  pickerButton: { flexGrow: 1, flexBasis: 135, minHeight: 52, borderColor: colors.line, borderWidth: 1,
+  pickerButton: { flexGrow: 1, flexBasis: 135, minHeight: 52, borderColor: colors.controlLine, borderWidth: 1,
     backgroundColor: colors.surface, borderRadius: 10, gap: 3, paddingHorizontal: 14, paddingVertical: 10 },
   pickerLabel: { fontSize: 14, color: colors.muted }, pickerValue: { fontSize: 17, color: colors.ink },
   pressed: { opacity: .7 },
   pickerPanel: { paddingVertical: 6, borderRadius: 12, backgroundColor: colors.surface },
   picker: { width: '100%' },
-  settings: { gap: 12, borderColor: colors.line, borderWidth: 1, padding: 14, borderRadius: 12 },
+  settings: { gap: 12, backgroundColor: colors.surface, padding: 14, borderRadius: 12 },
   setting: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   settingText: { flex: 1, gap: 4 },
   switchTarget: { minWidth: 51, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
-  preview: { color: colors.accent, fontSize: 15, fontWeight: '600' },
-  testing: { gap: 8 },
+  timeSummary: { color: colors.ink, fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  testing: { gap: 8, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
+  saveError: { marginHorizontal: 22, marginVertical: 4 },
   error: { color: colors.ink, fontSize: 16, fontWeight: '600' },
 });

@@ -1,5 +1,22 @@
 # Insisto iPhone checks
 
+## Chemistry polish comparison
+
+Use the frozen demo at `87cab1a` for the baseline. For the candidate, record the full commit from the local `feature/chemistry-demo-polish` branch, the tester's name, iPhone model, iOS and Expo Go versions. Use separate rehearsal tasks for screenshots and timed alerts.
+
+| Capture | Set up the same state on each build |
+| --- | --- |
+| Today | Make **Study for chemistry** Important, with three open steps. Include one ordinary task. Capture the compact logo, date, next action, timing and Add task in one frame. |
+| Add task | Enter the Chemistry title and focus **New step**. Capture the actual keyboard, suggestions and Save. Add the notes suggestion once and confirm exactly one editable row. |
+| Task Detail | Capture immediately before and after checking **Review chapter 4 notes**, at the same scroll position. Look for **Do five practice problems**, a checked first row and a reachable **Mark done**. |
+| Completion | Mark done, capture Today, and open the completed task. Check the completion label and the tappable route to Archive. |
+
+For accessibility, repeat the editor and Detail with larger text, then with VoiceOver and Reduce Motion. Check that labels wrap, controls remain reachable, the current step is identifiable, and a single checkoff does not produce repeated announcements on refresh. After Done, record where VoiceOver lands. Return to Today three times and try tapping or scrolling immediately on each return.
+
+For the two timed checks, follow **Saturday Chemistry demo** below. Record the original and post-checkoff UTC deadlines, IDs, alert text, observed delivery or quiet window, and destination. Mark any unreadable or missed observation *unverified*.
+
+Finally, hand a teammate the candidate. Ask “What would you do next?”, “Can you add one suggested step?” and, after a checkoff, “What changed?” Record their words and any assistance they needed.
+
 ## Today header and card retest
 
 Use the QR code from the Insisto `mobile` Metro server. Reload that project in Expo Go once to check first paint. For subsequent checks, leave it running and navigate normally.

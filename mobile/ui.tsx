@@ -6,6 +6,7 @@ export const colors = {
   accent: '#06469F',
   muted: '#49515A',
   line: '#B5BBC2',
+  controlLine: '#77818A',
   surface: '#FFFFFF',
 } as const;
 

@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { futurePending, nextPending, type Snapshot, type Task } from './taskEngine';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, Alert, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { futurePending, type NativePending, type Snapshot, type Task } from './taskEngine';
 import { Button, colors, formatAlertTime, styles } from './ui';
 import { BrandLockup } from './BrandLockup';
 import { CompletedTaskActions } from './CompletedTaskActions';
@@ -69,23 +69,36 @@ function PermissionNotice({ permission, onPermission, busy }: {
   );
 }
 
+function nextAction(task: Task) {
+  return task.checklist ? task.checklist.find(step => !step.checked)?.text : task.firstStep;
+}
+
+function ReminderTiming({ task, snapshot, now, light = false, detail = false, confirmed }: {
+  task: Task; snapshot: Snapshot; now: number; light?: boolean; detail?: boolean; confirmed?: NativePending[];
+}) {
+  if (task.completedAt !== null) return null;
+  const style = [s.timing, light && s.onDark];
+  if (permissionOff(snapshot.permission)) return <Text style={style}>Notifications off</Text>;
+  if (snapshot.pending === null || snapshot.permission === 'unknown') return <Text style={style}>Reminder status unavailable</Text>;
+  const alerts = confirmed ?? futurePending(task, snapshot.pending, now);
+  if (!alerts.length) {
+    return snapshot.issues[task.id] || snapshot.issues['*'] ? null : <Text style={style}>No upcoming alerts</Text>;
+  }
+  return <View style={s.times}>{alerts.map(alert => {
+    const label = alert.kind === 'initial' ? 'Reminder' :
+      detail && task.checklist?.length ? 'Follow-up with this step' : 'Follow-up';
+    return <Text key={alert.id} style={style}>{label} · {formatAlertTime(alert.dueAt, now, task.shortTest)}</Text>;
+  })}</View>;
+}
+
 function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = false }: {
   task: Task; snapshot: Snapshot; now: number; onOpen: (id: string) => void;
   onArchive: (id: string) => void; busy: boolean; featured?: boolean;
 }) {
   const done = task.completedAt !== null;
-  const standout = featured || (task.important && !done);
-  const state = done ? 'Completed' : task.important ? 'Important · Open' : 'Open';
-  const actual = snapshot.permission === 'allowed' ? futurePending(task, snapshot.pending, now) : [];
+  const action = !done && nextAction(task);
   const issue = snapshot.issues[task.id];
-  const day = new Date(task.reminderAt);
-  const daySuffix = day.toDateString() === new Date(now).toDateString() ? '' : ` · ${otherDate.format(day)}`;
-  let reminderState = '';
-  if (!done) {
-    if (permissionOff(snapshot.permission)) reminderState = 'Notifications off';
-    else if (snapshot.permission === 'unknown' || snapshot.pending === null) reminderState = 'Reminder status unavailable';
-    else if (!actual.length && !issue) reminderState = 'No upcoming alerts';
-  }
+  const showDate = !done && new Date(task.reminderAt).toDateString() !== new Date(now).toDateString();
   return (
     <Pressable accessibilityRole="button" accessibilityHint="Opens task details" onPress={() => onOpen(task.id)}
       accessibilityActions={done && !busy ? [{ name: 'archive', label: 'Archive' }] : undefined}
@@ -93,20 +106,22 @@ function TaskRow({ task, snapshot, now, onOpen, onArchive, busy, featured = fals
         if (done && !busy && event.nativeEvent.actionName === 'archive') onArchive(task.id);
       }}
       style={({ pressed }) => [done ? (featured ? s.featuredBody : s.completedBody) :
-        standout ? s.priorityCard : s.row, pressed && s.pressed]}>
-      <Text style={[s.status, standout && s.onDark]}>{state}{daySuffix}</Text>
-      <Text style={[standout ? s.priorityTitle : s.rowTitle, standout && s.onDark]}>{task.title}</Text>
-      {actual.map(alert => (
-        <Text key={alert.id} style={[styles.muted, standout && s.onDark]}>
-          {alert.kind === 'initial' ? 'Reminder' : 'Follow-up'} · {formatAlertTime(alert.dueAt, now, task.shortTest)}
-        </Text>
-      ))}
-      {!!reminderState && <Text style={[styles.muted, standout && s.onDark]}>{reminderState}</Text>}
-      {!!issue && (
-        <Text style={[s.status, standout && s.onDark]}>
-          {done ? 'Alert cleanup needs attention' : 'Reminders need attention'}
-        </Text>
-      )}
+        featured ? s.priorityCard : s.row, pressed && s.pressed]}>
+      <Text style={[featured ? s.priorityTitle : s.rowTitle, featured && s.onDark]}>{task.title}</Text>
+      {!!action && (featured ? (
+        <View style={s.nextBlock}>
+          <Text style={s.nextLabel}>Next step</Text>
+          <Text style={s.nextAction}>{action}</Text>
+        </View>
+      ) : <Text style={styles.body}>Next: {action}</Text>)}
+      {showDate && <Text style={[s.timing, featured && s.onDark]}>
+        {task.important ? 'Important · ' : ''}{otherDate.format(task.reminderAt)}
+      </Text>}
+      {done ? <Text style={[s.timing, featured && s.onDark]}>✓ Completed</Text> :
+        <ReminderTiming task={task} snapshot={snapshot} now={now} light={featured} />}
+      {!!issue && <Text style={[s.status, featured && s.onDark]}>
+        {done ? 'Alert cleanup needs attention' : 'Reminders need attention'}
+      </Text>}
     </Pressable>
   );
 }
@@ -119,6 +134,14 @@ export function TodayScreen({
   const [search, setSearch] = useState('');
   const [revealedId, reveal] = useState<string | null>(null);
   const reducedMotion = useReducedMotion();
+  const heading = useRef<ComponentRef<typeof Text>>(null);
+  useEffect(() => {
+    if (!recentlyCompletedId) return;
+    const frame = requestAnimationFrame(() => {
+      if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [recentlyCompletedId]);
   const query = search.trim().toLocaleLowerCase();
   const tasks = snapshot.tasks.filter(task => task.archivedAt === undefined);
   const visible = query ? tasks.filter(task => task.title.toLocaleLowerCase().includes(query)) : tasks;
@@ -131,8 +154,9 @@ export function TodayScreen({
   const recent = visible.find(task => task.id === recentlyCompletedId && task.completedAt !== null);
   const completed = visible.filter(task => task.completedAt !== null && task.id !== recent?.id)
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
+  const lead = important[0] ?? ordinary[0] ?? otherDays[0];
   function row(task: Task) {
-    const featured = task.id === recent?.id;
+    const featured = task.id === recent?.id || task.id === lead?.id;
     const content = <TaskRow key={task.id} task={task} snapshot={snapshot} now={now} onOpen={onOpen}
       onArchive={onArchive} busy={busy} featured={featured} />;
     if (task.completedAt === null) return content;
@@ -161,7 +185,7 @@ export function TodayScreen({
               <Button title="Notification diagnostics" variant="link" onPress={onDiagnostics} />
             </View>
           )}
-          <Text accessibilityRole="header" style={styles.title}>Today</Text>
+          <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>Today</Text>
           <Text style={styles.muted}>{todayDate.format(now)}</Text>
         </View>
         <StatusMessage message={notice} />
@@ -189,9 +213,14 @@ export function TodayScreen({
             <Button title="Clear search" variant="link" onPress={() => setSearch('')} />
           </View>
         )}
-        {important.length > 0 && <View style={s.priorityGroup}>{important.map(row)}</View>}
+        {important.length > 0 && (
+          <View style={s.priorityGroup}>
+            <Text accessibilityRole="header" style={s.groupTitle}>Important</Text>
+            {important.map(row)}
+          </View>
+        )}
         {ordinary.length > 0 && (
-          <View>
+          <View style={s.priorityGroup}>
             <Text accessibilityRole="header" style={s.groupTitle}>{important.length ? 'Also today' : 'Open tasks'}</Text>
             {ordinary.map(row)}
           </View>
@@ -250,10 +279,29 @@ export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: Arc
 
 export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit, onDone, onPermission, onRetry, onStepChecked }: DetailProps) {
   const done = task.completedAt !== null;
-  const next = !done && snapshot.permission === 'allowed' ? nextPending(task, snapshot.pending, now) : null;
   const issue = [snapshot.issues['*'], snapshot.issues[task.id]].filter(Boolean).join(' ');
   const checklist = task.checklist ?? [];
   const checkedCount = checklist.filter(step => step.checked).length;
+  const current = checklist.find(step => !step.checked);
+  const action = nextAction(task);
+  const confirmed = snapshot.permission === 'allowed' ? futurePending(task, snapshot.pending, now) : [];
+  const followupConfirmed = confirmed.some(alert => alert.kind === 'followup');
+  const { width, fontScale } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
+  const [opacity] = useState(() => new Animated.Value(1));
+  const previous = useRef({ taskId: task.id, stepId: current?.id });
+  useEffect(() => {
+    const changed = previous.current.taskId === task.id && previous.current.stepId !== current?.id;
+    previous.current = { taskId: task.id, stepId: current?.id };
+    if (!changed || done) return;
+    AccessibilityInfo.announceForAccessibilityWithOptions(
+      current ? `Next step: ${current.text}` : 'All steps checked.', { queue: true });
+    if (reducedMotion || !current) return;
+    opacity.setValue(0.72);
+    const fade = Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true });
+    fade.start();
+    return () => { fade.stop(); opacity.setValue(1); };
+  }, [task.id, current?.id, current?.text, done, reducedMotion, opacity]);
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -261,53 +309,54 @@ export function DetailScreen({ task, snapshot, now, busy, notice, onBack, onEdit
           <Button title="‹  Today" accessibilityLabel="Back to Today" variant="link" onPress={onBack} />
           {!done && <Button title="Edit task" variant="link" onPress={onEdit} disabled={busy} />}
         </View>
-        <Text accessibilityRole="header" style={styles.title}>Task detail</Text>
         <View style={[s.priorityCard, done && s.completedCard]}>
-          <Text style={[s.status, s.onDark]}>{done ? 'Completed' : task.important ? 'Important · Open' : 'Open'}</Text>
-          <Text style={[s.priorityTitle, s.onDark]}>{task.title}</Text>
+          <Text accessibilityRole="header" style={[s.priorityTitle, s.onDark]}>{task.title}</Text>
+          {done ? <Text style={s.nextLabel}>✓ Completed</Text> : <>
+            {!!action && <View style={s.nextBlock}>
+              <Text style={s.nextLabel}>Next step</Text>
+              <Animated.View style={[{ opacity }, current && width / fontScale < 375 && { minHeight: 56 * fontScale }]}>
+                <Text style={s.nextAction}>{action}</Text>
+              </Animated.View>
+            </View>}
+            {!action && checklist.length > 0 && <Text style={s.nextAction}>All steps checked</Text>}
+            <ReminderTiming task={task} snapshot={snapshot} now={now} confirmed={confirmed} light detail />
+          </>}
         </View>
         <StatusMessage message={notice} />
         <RetryNotice issue={issue} busy={busy} onRetry={onRetry} />
         {!done && <PermissionNotice permission={snapshot.permission} onPermission={onPermission} busy={busy} />}
-        {checklist.length > 0 && (
+        {done && !checklist.length && !!task.firstStep && (
           <View style={s.field}>
-            <Text accessibilityRole="header" style={s.groupTitle}>
-              {task.checklistTemplate === 'composed' ? 'Checklist' :
-                task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
-            </Text>
-            <Text style={styles.muted}>{checkedCount} of {checklist.length} checked</Text>
+            <Text style={s.fieldLabel}>First step</Text>
+            <Text selectable style={styles.body}>{task.firstStep}</Text>
+          </View>
+        )}
+        {checklist.length > 0 && (
+          <View>
+            <View style={s.checklistHeader}>
+              <Text accessibilityRole="header" style={s.groupTitle}>
+                {task.checklistTemplate === 'composed' ? 'Checklist' :
+                  task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
+              </Text>
+              <Text style={s.timing}>{checkedCount} of {checklist.length} checked</Text>
+            </View>
             {checklist.map(step => (
               <Pressable key={step.id}
                 accessibilityRole="checkbox" accessibilityLabel={step.text}
+                accessibilityHint={!done && current?.id === step.id ? 'Current next step' : undefined}
                 accessibilityState={{ checked: step.checked, disabled: done || busy }}
                 disabled={done || busy} onPress={() => onStepChecked(step.id, !step.checked)}
                 style={({ pressed }) => [s.stepRow, pressed && s.stepPressed]}>
                 <View style={[s.checkBox, step.checked && s.checkedBox]}>
                   {step.checked && <Text allowFontScaling={false} style={s.checkmark}>✓</Text>}
                 </View>
-                <Text style={[styles.body, s.stepText]}>{step.text}</Text>
+                <Text style={[styles.body, s.stepText, step.checked && s.checkedText,
+                  !done && current?.id === step.id && s.currentText]}>{step.text}</Text>
               </Pressable>
             ))}
-            {!done && checkedCount === checklist.length && (
-              <Text style={styles.muted}>All steps checked. Mark the task done when you’re finished.</Text>
-            )}
           </View>
         )}
-        {!checklist.length && !!task.firstStep && (
-          <View style={s.field}>
-            <Text style={s.fieldLabel}>First step</Text>
-            <Text selectable style={styles.body}>{task.firstStep}</Text>
-          </View>
-        )}
-        {next && (
-          <View style={s.field}>
-            <Text style={s.fieldLabel}>Next scheduled alert</Text>
-            <Text style={styles.body}>
-              {next.kind === 'initial' ? 'Reminder' : 'Follow-up'} · {formatAlertTime(next.dueAt, now, task.shortTest)}
-            </Text>
-          </View>
-        )}
-        {!done && (
+        {!done && !followupConfirmed && (
           <View style={s.field}>
             <Text style={s.fieldLabel}>Follow up if still open</Text>
             <Text style={styles.body}>{task.followUp ? 'On' : 'Off'}{task.shortTest ? ' · Short test timing' : ''}</Text>
@@ -333,8 +382,15 @@ const s = StyleSheet.create({
     borderRadius: 10, minHeight: 48, paddingHorizontal: 14, paddingVertical: 10, fontSize: 17,
   },
   empty: { gap: 8, marginTop: 22 },
-  priorityGroup: { gap: 12 },
-  priorityCard: { backgroundColor: colors.accent, borderRadius: 20, padding: 21, gap: 8 },
+  priorityGroup: { gap: 8 },
+  priorityCard: { backgroundColor: colors.accent, borderRadius: 20, padding: 20, gap: 14 },
+  nextBlock: { borderLeftWidth: 2, borderLeftColor: colors.paper, paddingLeft: 12, gap: 3 },
+  nextLabel: { color: colors.paper, fontSize: 14, fontWeight: '600' },
+  nextAction: { color: colors.surface, fontSize: 22, lineHeight: 28, fontWeight: '600', letterSpacing: -0.3 },
+  times: { gap: 3 },
+  timing: { color: colors.muted, fontSize: 15, fontVariant: ['tabular-nums'] },
+  checklistHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between',
+    alignItems: 'baseline', columnGap: 12, rowGap: 4, paddingBottom: 6 },
   completedCard: { backgroundColor: colors.ink },
   featuredBody: { minHeight: 56, paddingVertical: 21, gap: 8 },
   completedBody: { minHeight: 56, paddingVertical: 14, gap: 4 },
@@ -355,5 +411,7 @@ const s = StyleSheet.create({
   checkedBox: { borderColor: colors.accent, backgroundColor: colors.accent },
   checkmark: { color: colors.paper, fontSize: 16, fontWeight: '700' },
   stepText: { flex: 1 },
+  currentText: { color: colors.accent, fontWeight: '600' },
+  checkedText: { color: colors.muted, textDecorationLine: 'line-through' },
   stepPressed: { opacity: 0.7, backgroundColor: colors.surface },
 });
