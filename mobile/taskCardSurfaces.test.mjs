@@ -56,7 +56,7 @@ modules['./CompletedTaskActions'] = loadScreenModule('./CompletedTaskActions');
 const { TodayScreen, DetailScreen } = loadScreenModule('./TaskScreens');
 const { colors } = modules['./ui'];
 
-function textStyles(element, onText) {
+function textStyles(element, onText, onElement) {
   const labels = new Map();
   function visit(node, backgroundColor, color, buttons = []) {
     if (typeof node === 'string') {
@@ -69,6 +69,7 @@ function textStyles(element, onText) {
       visit(node.type(node.props), backgroundColor, color, buttons);
       return;
     }
+    onElement?.(node);
     const { style, children } = node.props;
     const layers = typeof style === 'function' ? style({ pressed: false }) : style;
     const resolved = Object.assign({}, ...[layers].flat(Infinity));
@@ -90,6 +91,41 @@ test('Detail offers to make only an open checklist’s next step smaller', () =>
   assert.equal(hasEntry({ ...task, completedAt: now }), false);
   assert.equal(hasEntry({ ...task, checklist: task.checklist.map(step => ({ ...step, checked: true })) }), false);
   assert.equal(hasEntry({ ...task, checklist: undefined, firstStep: 'Read a page' }), false);
+});
+
+test('Detail exposes one saved progress value, including during a write and after Mark done', () => {
+  const now = Date.now();
+  const base = engine.freshChemistryChecklist();
+  function render(checklist, options = {}) {
+    const task = { id: 'chem', title: 'Chemistry', reminderAt: now, completedAt: null, checklist,
+      ...options.task };
+    const bars = [];
+    const labels = textStyles(DetailScreen({ task, now, busy: !!options.savingStepId,
+      savingStepId: options.savingStepId, notice: '',
+      snapshot: { tasks: [task], issues: {}, pending: [], permission: 'allowed' } }), undefined, node => {
+      if (node.props.accessibilityRole === 'progressbar') bars.push(node);
+    });
+    return { bars, labels };
+  }
+  assert.deepEqual(render([]).bars, []);
+  assert.deepEqual(render(undefined).bars, []);
+  for (const checked of [0, 1, 3]) {
+    const checklist = base.map((step, i) => ({ ...step, checked: i < checked }));
+    const { bars, labels } = render(checklist, { savingStepId: base[0].id });
+    const label = `${checked} of 3 steps done`;
+    assert.equal(bars.length, 1);
+    assert.equal(bars[0].props.accessibilityLabel, 'Checklist progress');
+    assert.deepEqual(bars[0].props.accessibilityValue, { min: 0, max: 3, now: checked, text: label });
+    assert.ok(labels.has(label));
+    assert.ok(labels.has('Mark done'));
+    const [caption, track] = Children.toArray(bars[0].props.children);
+    assert.equal(caption.props.accessible, false);
+    assert.equal(track.props.children.props.style.at(-1).transform[0].scaleX.value, checked / 3);
+  }
+  const completed = render(base.slice(0, 1), { task: { completedAt: now } });
+  assert.ok(completed.labels.has('0 of 1 step done'));
+  assert.equal(completed.bars[0].props.accessibilityValue.now, 0);
+  assert.equal(completed.labels.has('Mark done'), false);
 });
 
 test('pressing and releasing a checklist row only affects its indicator until activation', () => {

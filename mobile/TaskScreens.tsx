@@ -349,6 +349,36 @@ export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: Arc
   );
 }
 
+function ChecklistProgress({ checked, total, reducedMotion }: {
+  checked: number; total: number; reducedMotion: boolean;
+}) {
+  const fraction = checked / total;
+  const [fill] = useState(() => new Animated.Value(fraction));
+  const lastTarget = useRef(fraction);
+  useEffect(() => {
+    const changed = lastTarget.current !== fraction;
+    lastTarget.current = fraction;
+    if (reducedMotion) {
+      fill.setValue(fraction);
+    } else if (changed) {
+      const animation = Animated.timing(fill, {
+        toValue: fraction, duration: 150, useNativeDriver: true, isInteraction: false,
+      });
+      animation.start();
+      return () => animation.stop();
+    }
+  }, [fraction, reducedMotion, fill]);
+
+  const label = `${checked} of ${total} ${total === 1 ? 'step' : 'steps'} done`;
+  return <View accessible accessibilityRole="progressbar" accessibilityLabel="Checklist progress"
+    accessibilityValue={{ min: 0, max: total, now: checked, text: label }} style={s.progress}>
+    <Text accessible={false} style={s.timing}>{label}</Text>
+    <View accessible={false} style={s.progressTrack}>
+      <Animated.View style={[s.progressFill, { transform: [{ scaleX: fill }] }]} />
+    </View>
+  </View>;
+}
+
 function ChecklistRow({ step, current, disabled, saving, reducedMotion, onStepChecked }: {
   step: ChecklistStep; current: boolean; disabled: boolean; saving: boolean;
   reducedMotion: boolean; onStepChecked: DetailProps['onStepChecked'];
@@ -447,8 +477,9 @@ export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, 
                 {task.checklistTemplate === 'composed' ? 'Checklist' :
                   task.checklistTemplate === 'math' ? 'Math checklist' : 'Chemistry checklist'}
               </Text>
-              <Text style={s.timing}>{savingStepId ? 'Saving step…' : `${checkedCount} of ${checklist.length} checked`}</Text>
+              {!!savingStepId && <Text style={s.timing}>Saving step…</Text>}
             </View>
+            <ChecklistProgress checked={checkedCount} total={checklist.length} reducedMotion={reducedMotion} />
             {checklist.map(step => (
               <ChecklistRow key={step.id} step={step} current={!done && current?.id === step.id}
                 disabled={done || busy} saving={savingStepId === step.id}
@@ -497,7 +528,10 @@ const s = StyleSheet.create({
   times: { gap: 3 },
   timing: { color: colors.muted, fontSize: 15, fontVariant: ['tabular-nums'] },
   checklistHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between',
-    alignItems: 'baseline', columnGap: 12, rowGap: 4, paddingBottom: 6 },
+    alignItems: 'baseline', columnGap: 12, rowGap: 4 },
+  progress: { gap: 6, paddingBottom: 6 },
+  progressTrack: { height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: colors.line },
+  progressFill: { flex: 1, backgroundColor: colors.accent, transformOrigin: 'left center' },
   completedCard: { backgroundColor: colors.surface },
   completionCheck: { color: colors.success, fontWeight: '700' },
   featuredBody: { minHeight: 56, paddingVertical: 21, gap: 8 },
