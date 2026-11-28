@@ -13,12 +13,13 @@ function compileAdapter(file) {
   return compileFunction(compiled, ['require', 'exports']);
 }
 const loadAdapter = compileAdapter('./taskNative.ts');
-function adapterWithScheduledRequests(getAllScheduledNotificationsAsync) {
+function adapterWithScheduledRequests(getAllScheduledNotificationsAsync, overrides = {}) {
   const dependencies = {
     'expo-notifications': { DEFAULT_ACTION_IDENTIFIER: 'tap', getAllScheduledNotificationsAsync },
     './taskEngine': { createTaskEngine: () => ({}) },
     'expo-crypto': {}, 'react-native': {}, './notifications': {}, './taskStorageCodec': {},
     '@react-native-async-storage/async-storage': {},
+    ...overrides,
   };
   const adapter = {};
   // Scheduling, cancellation, storage access, and the engine are unavailable to these reads.
@@ -31,6 +32,26 @@ function adapterWithScheduledRequests(getAllScheduledNotificationsAsync) {
 
 const data = { owner: 'insisto.tasks.v1', taskId: 'task-a', kind: 'followup', revision: 1, dueAt: 2_000_000_000_000 };
 const request = (identifier, body, metadata = data) => ({ identifier, content: { data: metadata, body } });
+
+test('completion requests one standard iOS success haptic and tolerates unavailable feedback', async () => {
+  const calls = [];
+  const haptics = {
+    NotificationFeedbackType: { Success: 'success' },
+    notificationAsync: async type => { calls.push(type); },
+  };
+  const platform = {OS: 'ios'};
+  const { playCompletionHaptic } = adapterWithScheduledRequests(undefined, {
+    'expo-haptics': haptics, 'react-native': { Platform: platform },
+  });
+  await playCompletionHaptic();
+  assert.deepEqual(calls, ['success']);
+  platform.OS = 'android';
+  await playCompletionHaptic();
+  assert.deepEqual(calls, ['success']);
+  platform.OS = 'ios';
+  haptics.notificationAsync = async () => { throw new Error('Haptic engine unavailable'); };
+  await assert.doesNotReject(playCompletionHaptic());
+});
 
 test('inspector reads the current native body, ID and due time again without changing requests', async () => {
   let calls = 0;

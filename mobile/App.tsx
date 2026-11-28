@@ -8,7 +8,7 @@ import type { ChecklistSeed } from './taskDraft';
 import { ArchivedScreen, DetailScreen, TodayScreen } from './TaskScreens';
 import { TaskQueueStatus } from './TaskQueueStatus';
 import { Button } from './ui';
-import { engine, readTaskTap, requestTaskPermission } from './taskNative';
+import { engine, playCompletionHaptic, readTaskTap, requestTaskPermission } from './taskNative';
 import type { ChecklistEditPatch, NativePending, Snapshot, TaskDraft } from './taskEngine';
 import { completionMessage, updatedFollowup, verifiedFollowup } from './progressFeedback';
 
@@ -217,6 +217,7 @@ function Insisto() {
       setCompletion({ id, clearedFollowup: !!prior && prior.dueAt > Date.now() });
       setNotice('');
       setRoute(today);
+      if (next.didComplete) void playCompletionHaptic();
     }).catch(error => setNotice('Could not save completion. ' + problem(error)));
   }
 

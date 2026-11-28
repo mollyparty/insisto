@@ -1,13 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { scheduleLocalAlert } from './notifications';
 import { createTaskEngine, type NativePending, type TaskQueue } from './taskEngine';
 import { decodeTasks, encodeTasks } from './taskStorageCodec';
 
 const STORAGE_KEY = '@insisto/tasks';
 const OWNER = 'insisto.tasks.v1';
+
+export async function playCompletionHaptic(): Promise<void> {
+  if (Platform.OS !== 'ios') return;
+  try {
+    const Haptics = await import('expo-haptics');
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  } catch {
+    // System settings or unavailable hardware can silence this optional feedback.
+  }
+}
 
 function permissionState(info: Notifications.NotificationPermissionsStatus): 'allowed' | 'ask' | 'settings' {
   const iosStatus = info.ios?.status;

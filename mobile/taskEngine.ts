@@ -273,7 +273,7 @@ export function createTaskEngine(deps: Dependencies) {
   let tail: Promise<unknown> = Promise.resolve();
   let previousIssues: Record<string, string> = {};
 
-  function serial(action: () => Promise<Snapshot>): Promise<Snapshot> {
+  function serial<T extends Snapshot>(action: () => Promise<T>): Promise<T> {
     const next = tail.then(action);
     tail = next.catch(() => {});
     return next;
@@ -537,13 +537,15 @@ export function createTaskEngine(deps: Dependencies) {
       return reconcile(updated, id, 'followup');
     }),
     complete: (id: string) => serial(async () => {
-      const tasks = await deps.read();
+      let tasks = await deps.read();
       const task = tasks.find(item => item.id === id);
       if (!task) throw new Error('This task is no longer available.');
-      if (task.completedAt !== null) return reconcile(tasks, id);
-      const updated = tasks.map(item => item.id === id ? {...item, completedAt: now()} : item);
-      await deps.write(updated);
-      return reconcile(updated, id);
+      const didComplete = task.completedAt === null;
+      if (didComplete) {
+        tasks = tasks.map(item => item.id === id ? {...item, completedAt: now()} : item);
+        await deps.write(tasks);
+      }
+      return { ...await reconcile(tasks, id), didComplete };
     }),
     archive: (id: string) => serial(async () => {
       const tasks = await deps.read();

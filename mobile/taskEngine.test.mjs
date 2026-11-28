@@ -119,7 +119,9 @@ test('completion and concurrent repeat taps cancel the selected task only and su
   const second = await engine.save({...draft, title: 'Read history'});
   const other = second.pending.filter(alert => alert.taskId === second.tasks[1].id);
   const id = first.tasks[0].id;
-  await Promise.all([engine.complete(id), engine.complete(id), engine.refresh()]);
+  const [firstDone, repeatedDone] = await Promise.all([engine.complete(id), engine.complete(id), engine.refresh()]);
+  assert.equal(firstDone.didComplete, true);
+  assert.equal(repeatedDone.didComplete, false);
   const relaunched = await createTaskEngine(deps).refresh();
   assert.equal(relaunched.tasks[0].completedAt, start);
   assert.deepEqual(relaunched.pending, other);
