@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { futurePending, type NativePending, type Snapshot, type Task } from './taskEngine';
+import { futurePending, type ChecklistStep, type NativePending, type Snapshot, type Task } from './taskEngine';
 import { sameFollowup, verifiedFollowup } from './progressFeedback';
 import { Button, colors, formatAlertTime, styles } from './ui';
 import { BrandLockup } from './BrandLockup';
@@ -349,6 +349,37 @@ export function ArchivedScreen({ snapshot, busy, notice, onBack, onDelete }: Arc
   );
 }
 
+function ChecklistRow({ step, current, disabled, saving, reducedMotion, onStepChecked }: {
+  step: ChecklistStep; current: boolean; disabled: boolean; saving: boolean;
+  reducedMotion: boolean; onStepChecked: DetailProps['onStepChecked'];
+}) {
+  const [rest] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (reducedMotion) rest.setValue(1);
+    return () => rest.stopAnimation();
+  }, [reducedMotion, rest]);
+
+  function release() {
+    if (reducedMotion) rest.setValue(1);
+    else Animated.timing(rest, { toValue: 1, duration: 120, useNativeDriver: true, isInteraction: false }).start();
+  }
+
+  const feedback = reducedMotion
+    ? { opacity: rest.interpolate({ inputRange: [0, 1], outputRange: [0.62, 1] }) }
+    : { transform: [{ scale: rest.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) }] };
+  return <Pressable accessibilityRole="checkbox" accessibilityLabel={step.text}
+    accessibilityHint={current ? 'Current next step' : undefined}
+    accessibilityState={{ checked: step.checked, disabled, busy: saving }}
+    disabled={disabled} style={s.stepRow}
+    onPressIn={() => rest.setValue(0)} onPressOut={release}
+    onPress={() => onStepChecked(step.id, !step.checked)}>
+    <Animated.View style={[s.checkBox, saving && s.savingBox, step.checked && s.checkedBox, feedback]}>
+      {step.checked && <Text allowFontScaling={false} style={s.checkmark}>✓</Text>}
+    </Animated.View>
+    <Text style={[styles.body, s.stepText, step.checked && s.checkedText, current && s.currentText]}>{step.text}</Text>
+  </Pressable>;
+}
+
 export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, updatedFollowup, onBack, onEdit, onDone, onReuse, onPermission, onRetry, onStepChecked, onRenameStep }: DetailProps) {
   const done = task.completedAt !== null;
   const issue = [snapshot.issues['*'], snapshot.issues[task.id]].filter(Boolean).join(' ');
@@ -419,18 +450,9 @@ export function DetailScreen({ task, snapshot, now, busy, notice, savingStepId, 
               <Text style={s.timing}>{savingStepId ? 'Saving step…' : `${checkedCount} of ${checklist.length} checked`}</Text>
             </View>
             {checklist.map(step => (
-              <Pressable key={step.id}
-                accessibilityRole="checkbox" accessibilityLabel={step.text}
-                accessibilityHint={!done && current?.id === step.id ? 'Current next step' : undefined}
-                accessibilityState={{ checked: step.checked, disabled: done || busy, busy: savingStepId === step.id }}
-                disabled={done || busy} onPress={() => onStepChecked(step.id, !step.checked)}
-                style={({ pressed }) => [s.stepRow, pressed && s.stepPressed]}>
-                <View style={[s.checkBox, savingStepId === step.id && s.savingBox, step.checked && s.checkedBox]}>
-                  {step.checked && <Text allowFontScaling={false} style={s.checkmark}>✓</Text>}
-                </View>
-                <Text style={[styles.body, s.stepText, step.checked && s.checkedText,
-                  !done && current?.id === step.id && s.currentText]}>{step.text}</Text>
-              </Pressable>
+              <ChecklistRow key={step.id} step={step} current={!done && current?.id === step.id}
+                disabled={done || busy} saving={savingStepId === step.id}
+                reducedMotion={reducedMotion} onStepChecked={onStepChecked} />
             ))}
           </View>
         )}
@@ -500,5 +522,4 @@ const s = StyleSheet.create({
   stepText: { flex: 1 },
   currentText: { color: colors.accent, fontWeight: '600' },
   checkedText: { color: colors.muted, textDecorationLine: 'line-through' },
-  stepPressed: { opacity: 0.7, backgroundColor: colors.surface },
 });

@@ -13,7 +13,17 @@ import * as progressFeedback from './progressFeedback.ts';
 const native = {
   View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
   StyleSheet: { create: styles => styles, hairlineWidth: 1 },
-  Animated: { View: 'AnimatedView', Value: class { interpolate() { return 0; } } },
+  Animated: {
+    View: 'AnimatedView',
+    Value: class {
+      constructor(value) { this.value = value; }
+      setValue(value) { this.value = value; }
+      interpolate(range) { return { source: this, ...range }; }
+    },
+    timing(value, config) {
+      return { start() { value.lastTiming = config; value.setValue(config.toValue); } };
+    },
+  },
   PanResponder: { create: () => ({ panHandlers: {} }) },
   useWindowDimensions: () => ({ width: 393, fontScale: 1 }),
 };
@@ -80,6 +90,43 @@ test('Detail offers to make only an open checklist’s next step smaller', () =>
   assert.equal(hasEntry({ ...task, completedAt: now }), false);
   assert.equal(hasEntry({ ...task, checklist: task.checklist.map(step => ({ ...step, checked: true })) }), false);
   assert.equal(hasEntry({ ...task, checklist: undefined, firstStep: 'Read a page' }), false);
+});
+
+test('pressing and releasing a checklist row only affects its indicator until activation', () => {
+  const now = Date.now();
+  const task = { id: 'chem', title: 'Chemistry', completedAt: null, reminderAt: now, checklist: engine.freshChemistryChecklist() };
+  const first = task.checklist[0];
+  const motion = modules['./useReducedMotion'];
+  const originalHook = motion.useReducedMotion;
+  try {
+    for (const reduced of [false, true]) {
+      motion.useReducedMotion = () => reduced;
+      const writes = [];
+      let row;
+      textStyles(DetailScreen({ task, now, busy: false, notice: '', onStepChecked: (...args) => writes.push(args),
+        snapshot: { tasks: [task], issues: {}, pending: [], permission: 'allowed' } }), (label, buttons) => {
+        if (label === first.text && buttons.at(-1)?.props.accessibilityRole === 'checkbox') row = buttons.at(-1);
+      });
+      const box = Children.toArray(row.props.children)[0];
+      const feedback = box.props.style.at(-1);
+      const response = reduced ? feedback.opacity : feedback.transform[0].scale;
+      const target = row.props.style;
+      assert.equal(response.source.value, 1);
+      row.props.onPressIn();
+      assert.equal(response.source.value, 0);
+      assert.ok(response.outputRange[0] < response.outputRange[1]);
+      assert.equal(row.props.accessibilityState.checked, false);
+      row.props.onPressOut();
+      assert.equal(response.source.value, 1);
+      assert.equal(target.minHeight, 48);
+      assert.equal(!!response.source.lastTiming, !reduced);
+      assert.deepEqual(writes, []);
+      row.props.onPress();
+      assert.deepEqual(writes, [[first.id, true]]);
+    }
+  } finally {
+    motion.useReducedMotion = originalHook;
+  }
 });
 
 test('only completed checklists offer an action to start a fresh draft', () => {
